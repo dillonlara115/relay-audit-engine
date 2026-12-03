@@ -178,3 +178,66 @@ def test_drafting_from_one_prospect_page_may_redraft_it(monkeypatch):
     fake = _bulk_env(monkeypatch, existing={"a2": {"status": "draft"}})
     asyncio.run(job_runner.run_draft_job("job1", {"batch_id": "b1", "only_audit_id": "a2"}))
     assert fake.drafted_for == ["a2"]
+
+
+# ── Run a city: the sweep queues its own audits ───────────────────────────────
+
+
+class _SweepResult:
+    def __init__(self, continuing):
+        self.batch_id, self.market_id, self.continuing = "b9", "pueblo", continuing
+        self.counts = {"found": 12, "pass": len(continuing)}
+
+
+@pytest.fixture()
+def city_run(monkeypatch):
+    import app.pipeline as pipeline
+    import app.tools.pubsub as pubsub
+
+    seen = {"created": [], "published": [], "logs": [], "failed": []}
+    passers = ["p1", "p2"]
+
+    async def fake_sweep(market, *, limit, on_ingested=None, on_gated=None):
+        return _SweepResult(list(passers))
+
+    monkeypatch.setattr(pipeline, "run_sweep", fake_sweep)
+    monkeypatch.setattr(job_runner.jobs, "log", lambda jid, line: seen["logs"].append(line))
+    monkeypatch.setattr(job_runner.jobs, "create",
+                        lambda kind, params, label=None: seen["created"].append((kind, params, label)) or "d1")
+    monkeypatch.setattr(job_runner.jobs, "fail", lambda jid, err: seen["failed"].append((jid, err)))
+    monkeypatch.setattr(pubsub, "publish_job", lambda jid, kind: seen["published"].append((jid, kind)))
+    seen["passers"] = passers
+    return seen
+
+
+def test_a_sweep_alone_queues_no_audits(city_run):
+    out = asyncio.run(job_runner.run_sweep_job("j1", {"market": "Pueblo, CO", "limit": 50}))
+    assert "dispatch_job_id" not in out and city_run["created"] == []
+
+
+def test_a_city_run_queues_a_dispatch_over_its_own_batch(city_run):
+    out = asyncio.run(job_runner.run_sweep_job("j1", {"market": "Pueblo, CO", "limit": 50, "audit_limit": 30}))
+    assert out["dispatch_job_id"] == "d1"
+    assert city_run["created"] == [(job_runner.jobs.KIND_DISPATCH,
+                                    {"batch_id": "b9", "market": "Pueblo, CO", "limit": 30},
+                                    "Audit Pueblo, CO, up to 30")]
+    assert city_run["published"] == [("d1", job_runner.jobs.KIND_DISPATCH)]
+
+
+def test_a_city_run_with_no_passers_queues_nothing(city_run):
+    city_run["passers"].clear()
+    out = asyncio.run(job_runner.run_sweep_job("j1", {"market": "Pueblo, CO", "audit_limit": 30}))
+    assert "dispatch_job_id" not in out and city_run["created"] == []
+    assert any("no audits queued" in line for line in city_run["logs"])
+
+
+def test_a_dispatch_that_cannot_be_queued_says_so_and_keeps_the_sweep(city_run, monkeypatch):
+    import app.tools.pubsub as pubsub
+
+    def boom(jid, kind):
+        raise RuntimeError("pubsub down")
+
+    monkeypatch.setattr(pubsub, "publish_job", boom)
+    out = asyncio.run(job_runner.run_sweep_job("j1", {"market": "Pueblo, CO", "audit_limit": 30}))
+    assert out["batch_id"] == "b9" and city_run["failed"] == [("d1", "could not queue: pubsub down")]
+    assert any("Could not queue the audits" in line for line in city_run["logs"])

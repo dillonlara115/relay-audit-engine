@@ -21,6 +21,8 @@ from app.checks.base import AuditContext, CheckResult, run_checks, statuses
 from app.config import get_config
 from app.gate import GATE_FAIL, GATE_PASS, GATE_REVIEW, GateInput, GateVerdict, evaluate
 from app.markets import MarketSpec, resolve_market
+from app import painpoint
+from app.status import FAIL
 from app.store import firestore as store
 from app.scoring import Score, compute, outcomes_from
 from app.tools.contacts import extract_contacts
@@ -575,6 +577,9 @@ async def persist_audit(
             },
             "band": score.band,
             "segment": score.segment,
+            # The call-list bucket. Internal; see app/painpoint.py.
+            "pain_point": painpoint.safe_derive(
+                score, frozenset(c for c, r in results.items() if r.status == FAIL)),
             "partial": score.partial,
             "partial_sections": list(score.partial_sections),
             "crawl_error": crawl_error,

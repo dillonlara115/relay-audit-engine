@@ -1628,7 +1628,7 @@ def test_no_badge_when_nothing_is_running():
 
 def test_the_overview_speaks_the_new_vocabulary():
     page = _overview()
-    for present in ("Run sweep", "Recent sweeps", "Overview"):
+    for present in ("Run a city", "Audit up to", "Recent sweeps", "Overview"):
         assert present in page, present
     for gone in ("Start a scan", "Recent scans", "Find companies", "Happening right now",
                  "Results", "Activity</a>", "Describe a job", "Run coordinator", "/console/agent"):

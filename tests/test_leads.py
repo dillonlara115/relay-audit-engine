@@ -1,4 +1,5 @@
-"""The leads view: who has been contacted, and where each one stands."""
+"""The master list: every prospect a sweep found, its status, owner and pain,
+the call lists saved over it, and the email ledger beside each."""
 
 from __future__ import annotations
 
@@ -16,7 +17,14 @@ DAY = timedelta(days=1)
 
 def pub(pid="p1", audit_id="a1", **kw):
     return {"audit_id": audit_id, "prospect_id": pid, "report_slug": "slug" + pid,
-            "published_at": NOW - 5 * DAY, "segment": "Leaky Bucket", "scores": {"total": 40}, **kw}
+            "published_at": NOW - 5 * DAY, "finished_at": NOW - 6 * DAY, "segment": "Leaky Bucket",
+            "scores": {"total": 40, "found": 24, "booked": 12}, "pain_point": "phone", **kw}
+
+
+def scored(pid="p1", audit_id="a1", **kw):
+    row = pub(pid, audit_id, **kw)
+    row.pop("report_slug"), row.pop("published_at")
+    return row
 
 
 def seq_after(sent=1, *, sent_at=NOW - DAY, status=None, **kw):
@@ -38,9 +46,14 @@ def reply(intent, when=NOW):
     return ("p1", {"intent": intent, "received_at": when, "excerpt": "Sure, call me Thursday."})
 
 
-def build(*, published=(pub(),), sequences=(), touches=(), replies=(), deals=None, prospect=None):
-    prospects = {"p1": {"business_name": "Patriot Roofing", "city": "Pueblo", **(prospect or {})}}
-    return leads.build(published=list(published), sequences=list(sequences), prospects=prospects,
+PATRIOT = {"business_name": "Patriot Roofing", "city": "Pueblo", "market_id": "pueblo",
+           "gate_result": "pass", "gbp_phone": "+17195550100"}
+
+
+def build(*, audits=(pub(),), sequences=(), touches=(), replies=(), deals=None, prospect=None,
+          more=None):
+    prospects = {"p1": {**PATRIOT, **(prospect or {})}, **(more or {})}
+    return leads.build(audits=list(audits), sequences=list(sequences), prospects=prospects,
                        touches=list(touches), replies=list(replies), deals=deals or {}, now=NOW)
 
 
@@ -50,18 +63,19 @@ def one(**kw):
     return rows[0]
 
 
-# ── Stage, from the ledger ────────────────────────────────────────────────────
+# ── Email stage, from the ledger ──────────────────────────────────────────────
 
 
-def test_a_published_report_with_nothing_sent_is_not_contacted_and_needs_action():
+def test_a_published_report_with_nothing_sent_is_new_and_needs_a_call_or_email():
     r = one()
-    assert (r["stage"], r["next"], r["attention"]) == ("not_contacted", "Send email 1", True)
+    assert (r["status"], r["email"], r["next"], r["attention"]) == (
+        "new", "not_contacted", "Call, or send email 1", True)
     assert r["last"] is None and r["audit_id"] == "a1"
 
 
 def test_a_sent_email_puts_the_lead_in_sequence_with_the_next_due_date():
     r = one(sequences=[seq_after(1)], touches=[email(1)])
-    assert r["stage"] == "in_sequence"
+    assert r["email"] == "in_sequence" and r["status"] == "new"
     assert r["next"] == "Email 2 of 4 due Oct 11" and not r["attention"]
     assert r["last"]["text"] == "Email 1 · Oct 08"
 
@@ -71,25 +85,22 @@ def test_an_email_that_has_come_due_needs_action():
     assert r["next"] == "Email 2 of 4 due now" and r["attention"]
 
 
-def test_a_reply_moves_the_lead_to_replied_and_asks_for_a_stage():
+def test_a_reply_asks_for_a_status():
     r = one(sequences=[seq_after(1)], touches=[email(1)], replies=[reply(outreach.INTERESTED)])
-    assert (r["stage"], r["stage_detail"]) == ("replied", ""), "the reply pill names the intent once"
+    assert (r["email"], r["email_detail"]) == ("replied", "")
     assert r["attention"] and r["reply"]["kind"] == "ok" and "Thursday" in r["reply"]["excerpt"]
+    assert r["next"] == "Reply came in: set the status once you talk"
 
 
-def test_not_interested_closes_the_lead():
+def test_a_not_interested_reply_closes_the_email_side_only():
     r = one(touches=[email(1)], replies=[reply(outreach.NOT_INTERESTED)])
-    assert (r["stage"], r["stage_detail"], r["attention"]) == ("closed", "Not interested", False)
+    assert (r["email"], r["email_detail"]) == ("closed", "Not interested")
+    assert r["status"] == "new", "the status is a person's call"
 
 
 def test_a_finished_sequence_with_no_reply_is_closed_with_its_reason():
     r = one(sequences=[seq_after(4)], touches=[email(n) for n in range(1, 5)])
-    assert r["stage"] == "closed" and r["stage_detail"] == "sequence complete, no reply"
-
-
-def test_a_suppressed_prospect_is_closed_whatever_else_happened():
-    r = one(touches=[email(1)], replies=[reply(outreach.INTERESTED)], prospect={"suppressed": True})
-    assert (r["stage"], r["stage_detail"]) == ("closed", "Suppressed")
+    assert r["email"] == "closed" and r["email_detail"] == "sequence complete, no reply"
 
 
 def test_a_waiting_sequence_says_what_it_needs():
@@ -98,91 +109,181 @@ def test_a_waiting_sequence_says_what_it_needs():
     assert r["next"] == "Needs you: a reply to read" and r["attention"]
 
 
-# ── Stage, set by hand ────────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize("hand, stage, detail", [("call_booked", "call_booked", ""),
-                                                 ("proposal_sent", "proposal_sent", ""),
-                                                 ("won", "won", ""), ("lost", "closed", "Lost")])
-def test_a_hand_set_stage_outranks_the_ledger(hand, stage, detail):
-    r = one(touches=[email(1)], replies=[reply(outreach.INTERESTED)], deals={"p1": {"stage": hand}})
-    assert (r["stage"], r["stage_detail"], r["hand_set"]) == (stage, detail, hand)
-
-
-# ── Who is a lead ─────────────────────────────────────────────────────────────
-
-
-def test_a_text_alone_makes_a_lead_even_without_a_report():
-    rows = build(published=[], touches=[("p1", {"channel": "sms", "sent_at": NOW})])
-    assert len(rows) == 1 and rows[0]["stage"] == "in_sequence" and rows[0]["last"]["icon"] == "message"
-
-
-def test_an_unpublished_uncontacted_prospect_is_not_a_lead():
-    assert build(published=[]) == []
-
-
-def test_the_home_audit_is_the_one_the_outreach_runs_on():
-    older, newer = pub(audit_id="a1"), pub(audit_id="a2", published_at=NOW)
-    assert leads.home_audit("p1", {"audit_id": "a1"}, [older, newer])["audit_id"] == "a1"
-    assert leads.home_audit("p1", None, [older, newer])["audit_id"] == "a2"
+def test_an_unanswered_call_says_so():
+    r = one(touches=[("p1", {"channel": "call", "sent_at": NOW, "answered": False})])
+    assert r["last"]["text"] == "Call, no answer · Oct 09"
 
 
 def test_an_incoming_call_is_not_counted_as_contacting_them():
     rows = build(touches=[("p1", {"channel": "call", "direction": "incoming", "sent_at": NOW})])
-    assert rows[0]["stage"] == "not_contacted"
+    assert rows[0]["email"] == "not_contacted"
 
 
-# ── Counts, tabs, board ───────────────────────────────────────────────────────
+# ── Status, owner, pain ───────────────────────────────────────────────────────
 
 
-def _three():
-    return (build() + build(published=[pub("p2", "b2")])  # two not contacted
-            + one_in_sequence())
+def test_a_set_status_and_owner_show_on_the_row():
+    r = one(deals={"p1": {"status": "callback", "owner": "Dillon"}})
+    assert (r["status"], r["status_label"], r["owner"]) == ("callback", "Callback", "Dillon")
+    assert (r["next"], r["attention"]) == ("Call them back", True)
 
 
-def one_in_sequence():
-    rows = leads.build(published=[pub("p3", "c3")], sequences=[], prospects={"p3": {"business_name": "Summit"}},
-                       touches=[("p3", {"channel": "email", "ordinal": 1, "sent_at": NOW})],
-                       replies=[], deals={}, now=NOW)
-    return rows
+@pytest.mark.parametrize("stage, status", [("call_booked", "call_booked"), ("proposal_sent", "proposal_sent"),
+                                           ("won", "won"), ("lost", "not_interested")])
+def test_an_old_hand_set_stage_reads_as_its_status(stage, status):
+    assert one(deals={"p1": {"stage": stage}})["status"] == status
+
+
+def test_a_suppressed_prospect_is_do_not_contact_whatever_else_happened():
+    r = one(touches=[email(1)], deals={"p1": {"status": "callback"}}, prospect={"suppressed": True})
+    assert r["status"] == "do_not_contact" and r["next"] == "" and not r["attention"]
+
+
+def test_finished_statuses_have_no_next_step():
+    for status in ("won", "not_interested"):
+        r = one(deals={"p1": {"status": status}})
+        assert r["next"] == "" and not r["attention"]
+
+
+def test_pain_comes_from_the_audit_and_a_person_can_override_it():
+    r = one()
+    assert (r["pain"], r["pain_label"], r["pain_overridden"], r["pain_choice"]) == ("phone", "Phone", False, "auto")
+    r = one(deals={"p1": {"pain_override": "website"}})
+    assert (r["pain"], r["pain_overridden"], r["pain_choice"]) == ("website", True, "website")
+
+
+def test_an_audit_with_no_pain_reads_as_unknown():
+    assert one(audits=[pub(pain_point=None)])["pain"] == ""
+
+
+# ── Who is on the master list ────────────────────────────────────────────────
+
+
+def test_every_swept_prospect_is_a_lead_even_unaudited():
+    r = one(audits=[])
+    assert (r["audited"], r["next"], r["market"]) == (False, "Not audited yet", "Pueblo")
+
+
+def test_a_scored_unpublished_audit_is_ready_to_call():
+    r = one(audits=[scored()])
+    assert r["audited"] and not r["published"] and r["next"] == "Ready to call"
+
+
+def test_the_home_audit_is_the_outreach_one_then_published_then_latest_scored():
+    older, newer = pub(audit_id="a1"), pub(audit_id="a2", published_at=NOW)
+    latest_unpublished = scored(audit_id="a3", finished_at=NOW)
+    assert leads.home_audit("p1", {"audit_id": "a1"}, [older, newer])["audit_id"] == "a1"
+    assert leads.home_audit("p1", None, [older, newer, latest_unpublished])["audit_id"] == "a2"
+    assert leads.home_audit("p1", None, [scored(audit_id="a4"), latest_unpublished])["audit_id"] == "a3"
+
+
+def test_gate_excluded_prospects_are_hidden_unless_asked_for():
+    rows = build(audits=[], prospect={"gate_result": "fail"})
+    assert leads.apply(rows, leads.Filters()) == []
+    assert len(leads.apply(rows, leads.Filters(include_excluded=True))) == 1
+    overridden = build(audits=[], prospect={"gate_result": "fail", "gate_override": "pass"})
+    assert len(leads.apply(overridden, leads.Filters())) == 1
+
+
+# ── Filters and call lists ────────────────────────────────────────────────────
+
+
+def _mixed():
+    return build(
+        audits=[pub(), pub("p2", "b2", pain_point="website", segment="Invisible Pro"), scored("p3", "c3", pain_point=None, segment=None)],
+        deals={"p2": {"owner": "Sam", "status": "no_answer"}},
+        more={"p2": {"business_name": "Summit Roofing", "city": "Denver", "market_id": "denver", "gate_result": "pass"},
+              "p3": {"business_name": "Apex", "city": "Pueblo", "market_id": "pueblo", "gate_result": "review"},
+              "p4": {"business_name": "Gone", "city": "Pueblo", "market_id": "pueblo", "suppressed": True,
+                     "gate_result": "pass"}})
+
+
+def names(rows):
+    return sorted(r["name"] for r in rows)
+
+
+def test_filters_by_city_pain_status_owner_and_segment():
+    rows = _mixed()
+    F = leads.Filters
+    assert names(leads.apply(rows, F(markets=("pueblo",)))) == ["Apex", "Patriot Roofing"]
+    assert names(leads.apply(rows, F(pains=("website",)))) == ["Summit Roofing"]
+    assert names(leads.apply(rows, F(pains=("unknown",)))) == ["Apex"]
+    assert names(leads.apply(rows, F(statuses=("no_answer",)))) == ["Summit Roofing"]
+    assert names(leads.apply(rows, F(owner="Sam"))) == ["Summit Roofing"]
+    assert names(leads.apply(rows, F(owner=leads.UNOWNED))) == ["Apex", "Patriot Roofing"]
+    assert names(leads.apply(rows, F(segments=("Leaky Bucket",)))) == ["Patriot Roofing"]
+    assert names(leads.apply(rows, F(markets=("pueblo",), pains=("phone",)))) == ["Patriot Roofing"]
+
+
+def test_do_not_contact_only_shows_when_asked_for():
+    rows = _mixed()
+    assert "Gone" not in names(leads.apply(rows, leads.Filters()))
+    assert names(leads.apply(rows, leads.Filters(statuses=("do_not_contact",)))) == ["Gone"]
+
+
+def test_filters_round_trip_through_a_query_string_and_a_saved_list():
+    from starlette.datastructures import QueryParams
+
+    f = leads.Filters.from_query(QueryParams("market=pueblo,denver&pain=phone&status=new&status=bogus&owner=Sam&excluded=1"))
+    assert (f.markets, f.pains, f.statuses, f.owner, f.include_excluded) == (
+        ("pueblo", "denver"), ("phone",), ("new",), "Sam", True)
+    assert leads.Filters.from_query(f.to_saved()) == f
+    assert f.describe() == "Pueblo, Denver · Phone / AI voicemail · New · Owner: Sam"
+
+
+def test_the_best_call_comes_first_within_a_status():
+    rows = build(audits=[scored(), scored("p2", "b2", segment="Dialed"), scored("p3", "c3", segment="Leaky Bucket",
+                                                                              scores={"booked": 5, "found": 20})],
+                 more={"p2": {"business_name": "B", "market_id": "pueblo", "gate_result": "pass"},
+                       "p3": {"business_name": "C", "market_id": "pueblo", "gate_result": "pass"}})
+    assert [r["name"] for r in rows] == ["C", "Patriot Roofing", "B"], "Leaky Bucket, leakiest Booked first"
 
 
 def test_counts_tabs_and_board_columns_agree():
-    rows = _three()
+    rows = leads.apply(_mixed(), leads.Filters())
     c = leads.counts(rows)
-    assert c["all"] == 3 and c["not_contacted"] == 2 and c["in_sequence"] == 1 and c["action"] == 2
-    assert [r["name"] for r in leads.filter_rows(rows, tab="in_sequence")] == ["Summit"]
-    assert leads.filter_rows(rows, q="summ")[0]["name"] == "Summit"
-    cols = leads.columns(rows)
-    assert [col["key"] for col in cols] == [s.key for s in leads.STAGES], "every stage, even empty"
+    assert c["all"] == 3 and c["new"] == 2 and c["no_answer"] == 1
+    assert names(leads.filter_rows(rows, tab="no_answer")) == ["Summit Roofing"]
+    assert [col["key"] for col in leads.columns(rows)] == [s.key for s in leads.STATUSES]
 
 
-def test_rows_needing_action_come_first():
-    rows = _three()
-    assert [r["attention"] for r in rows] == [True, True, False]
+def test_the_csv_carries_status_owner_and_pain():
+    rows = leads.apply(_mixed(), leads.Filters(owner="Sam"))
+    [row] = leads.csv_rows(rows, console_base="https://x")
+    assert (row["status"], row["owner"], row["pain"], row["market"]) == ("No answer", "Sam", "Website", "Denver")
+    assert set(row) == set(leads.CSV_COLUMNS)
 
 
 # ── The page ──────────────────────────────────────────────────────────────────
 
 
-def test_the_table_lands_on_needs_action_and_offers_the_board():
-    page = views.render_leads(_three(), csrf="t")
-    assert 'tab-active on" href="?view=table&amp;tab=action" aria-selected="true">Needs action <b>2</b>' in page
-    assert 'href="?view=board&amp;tab=action"' in page
-    assert page.count('action="/console/leads/') == 2, "only the rows on this tab"
-    assert 'href="/console/leads"' in page, "Leads is in the nav"
+def test_the_master_list_lands_on_needs_action_and_offers_board_and_csv():
+    page = views.render_leads(_mixed(), csrf="t", operators=["Dillon", "Sam"])
+    assert 'aria-selected="true">Needs action <b>2</b>' in page
+    assert 'href="?view=board&amp;tab=action"' in page and "/console/leads/export.csv" in page
+    assert page.count('action="/console/leads/p1/status"') == 1
+    assert 'action="/console/leads/p1/owner"' in page and 'action="/console/leads/p1/pain"' in page
+    assert 'action="/console/calllists"' in page, "save as call list"
+    assert 'href="/console/leads"' in page and 'href="/console/calllists"' in page, "both in the nav"
 
 
-def test_the_board_shows_every_stage_as_a_column():
-    page = views.render_leads(_three(), view="board", tab="all", csrf="t")
-    assert page.count('<section class="board-col"') == len(leads.STAGES)
+def test_the_board_shows_every_status_as_a_column():
+    page = views.render_leads(_mixed(), view="board", tab="all", csrf="t")
+    assert page.count('<section class="board-col"') == len(leads.STATUSES)
     assert page.count('<article class="lead-card') == 3
 
 
-def test_choosing_a_deal_stage_warns_that_follow_ups_stop():
-    page = views.render_leads(_three(), csrf="t")
-    assert "function stageConfirm(form)" in page and "follow-up emails still scheduled will stop" in page
-    assert '"call_booked"' in page and '"auto"' not in page.split("MANUAL_STAGES =", 1)[1].split(";", 1)[0]
+def test_choosing_a_status_that_ends_talks_warns_first():
+    page = views.render_leads(_mixed(), csrf="t")
+    assert "function statusConfirm(form)" in page and "follow-up emails still scheduled will stop" in page
+    assert "suppresses them for good" in page
+    stops = page.split("STOPS_EMAIL =", 1)[1].split(";", 1)[0]
+    assert '"call_booked"' in stops and '"do_not_contact"' in stops and '"callback"' not in stops
+
+
+def test_without_operators_there_is_no_owner_picker():
+    page = views.render_leads(_mixed(), csrf="t", operators=[])
+    assert 'action="/console/leads/p1/owner"' not in page
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
@@ -191,68 +292,153 @@ def test_choosing_a_deal_stage_warns_that_follow_ups_stop():
 @pytest.fixture()
 def deal_store(monkeypatch):
     import app.console.routes as routes
+    from app.config import get_config
 
-    written = {"deals": [], "sequences": []}
+    written = {"deals": [], "sequences": [], "suppressions": [], "marked": [], "lists": []}
     open_seq = seq_after(1, sent_at=datetime.now(timezone.utc))
-    monkeypatch.setattr(routes.store, "set_deal_stage", lambda pid, stage: written["deals"].append((pid, stage)))
+    monkeypatch.setattr(routes.store, "set_deal", lambda pid, **kw: written["deals"].append((pid, kw)))
     monkeypatch.setattr(routes.store, "get_sequence", lambda pid: open_seq)
     monkeypatch.setattr(routes.store, "save_sequence", lambda seq: written["sequences"].append(seq))
-    for name, value in (("published_audits", [pub()]), ("all_sequences", [open_seq]), ("all_touches", [email(1)]),
+    monkeypatch.setattr(routes.store, "add_suppression", lambda *a: written["suppressions"].append(a))
+    monkeypatch.setattr(routes.store, "mark_suppressed", lambda *a: written["marked"].append(a))
+    monkeypatch.setattr(routes.store, "create_call_list",
+                        lambda name, filters: written["lists"].append((name, filters)) or "cl1")
+    saved = {"id": "cl1", "name": "Pueblo phone", "filters": {"market": ["pueblo"], "pain": ["phone"]}}
+    monkeypatch.setattr(routes.store, "get_call_list", lambda i: saved if i == "cl1" else None)
+    monkeypatch.setattr(routes.store, "all_call_lists", lambda: [saved])
+    for name, value in (("finished_audits", [pub()]), ("all_sequences", [open_seq]), ("all_touches", [email(1)]),
                         ("all_replies", []), ("all_deals", {}),
-                        ("prospects_by_id", {"p1": {"business_name": "Patriot Roofing", "city": "Pueblo"}})):
+                        ("all_prospects", [{"place_id": "p1", **PATRIOT}])):
         monkeypatch.setattr(routes.store, name, lambda *a, _v=value, **k: _v)
-    return written
+    monkeypatch.setenv("OPERATORS", "Dillon, Sam")
+    get_config.cache_clear()
+    yield written
+    get_config.cache_clear()
 
 
-def test_the_leads_page_is_gated_and_renders(client, deal_store):
+def test_the_master_list_is_gated_and_renders(client, deal_store):
     assert client.get("/console/leads").status_code == 401
     sign_in(client)
     page = client.get("/console/leads?view=board").text
     assert "Patriot Roofing" in page and '<section class="board-col"' in page
+    assert "Patriot Roofing" not in client.get("/console/leads?market=denver").text
 
 
-def test_a_deal_stage_is_recorded_and_stops_the_follow_ups(client, deal_store):
+def test_a_status_that_ends_talks_is_recorded_and_stops_the_follow_ups(client, deal_store):
     csrf = sign_in(client)
-    r = client.post("/console/leads/p1/stage", data={"csrf": csrf, "stage": "call_booked"},
+    r = client.post("/console/leads/p1/status", data={"csrf": csrf, "status": "call_booked"},
                     follow_redirects=False, headers={"referer": "http://testserver/console/leads"})
-    assert r.status_code == 303 and "notice=stage_set" in r.headers["location"]
-    assert deal_store["deals"] == [("p1", "call_booked")]
+    assert r.status_code == 303 and "notice=lead_set" in r.headers["location"]
+    assert deal_store["deals"] == [("p1", {"status": "call_booked"})]
     closed = deal_store["sequences"][0]
     assert closed.status == outreach.CLOSED and closed.next_due_at is None
-    assert closed.closed_reason == "deal: call booked"
+    assert closed.closed_reason == "status: call booked"
+    assert deal_store["suppressions"] == []
 
 
-def test_back_to_automatic_clears_the_stage_and_leaves_the_sequence_alone(client, deal_store):
+def test_a_calling_status_leaves_the_sequence_alone(client, deal_store):
     csrf = sign_in(client)
-    client.post("/console/leads/p1/stage", data={"csrf": csrf, "stage": "auto"}, follow_redirects=False)
-    assert deal_store["deals"] == [("p1", None)] and deal_store["sequences"] == []
+    client.post("/console/leads/p1/status", data={"csrf": csrf, "status": "left_voicemail"}, follow_redirects=False)
+    assert deal_store["deals"] == [("p1", {"status": "left_voicemail"})] and deal_store["sequences"] == []
 
 
-def test_an_unknown_stage_or_a_stale_form_changes_nothing(client, deal_store):
+def test_do_not_contact_suppresses_for_good(client, deal_store):
     csrf = sign_in(client)
-    r = client.post("/console/leads/p1/stage", data={"csrf": csrf, "stage": "maybe"}, follow_redirects=False)
-    assert "notice=stage_rejected" in r.headers["location"]
-    assert client.post("/console/leads/p1/stage", data={"csrf": "wrong", "stage": "won"}).status_code == 403
+    client.post("/console/leads/p1/status", data={"csrf": csrf, "status": "do_not_contact"}, follow_redirects=False)
+    assert deal_store["suppressions"] == [("place_id", "p1", "do not contact (master list)")]
+    assert deal_store["marked"] == [("p1", "do not contact (master list)")]
+    assert deal_store["sequences"][0].status == outreach.CLOSED
+
+
+def test_an_unknown_status_or_a_stale_form_changes_nothing(client, deal_store):
+    csrf = sign_in(client)
+    r = client.post("/console/leads/p1/status", data={"csrf": csrf, "status": "maybe"}, follow_redirects=False)
+    assert "notice=lead_rejected" in r.headers["location"]
+    assert client.post("/console/leads/p1/status", data={"csrf": "wrong", "status": "won"}).status_code == 403
     assert deal_store["deals"] == []
+
+
+def test_owner_must_be_a_configured_operator(client, deal_store):
+    csrf = sign_in(client)
+    client.post("/console/leads/p1/owner", data={"csrf": csrf, "owner": "Sam"}, follow_redirects=False)
+    client.post("/console/leads/p1/owner", data={"csrf": csrf, "owner": ""}, follow_redirects=False)
+    r = client.post("/console/leads/p1/owner", data={"csrf": csrf, "owner": "Mallory"}, follow_redirects=False)
+    assert "notice=lead_rejected" in r.headers["location"]
+    assert deal_store["deals"] == [("p1", {"owner": "Sam"}), ("p1", {"owner": None})]
+
+
+def test_pain_can_be_overridden_and_handed_back(client, deal_store):
+    csrf = sign_in(client)
+    client.post("/console/leads/p1/pain", data={"csrf": csrf, "pain": "website"}, follow_redirects=False)
+    client.post("/console/leads/p1/pain", data={"csrf": csrf, "pain": "auto"}, follow_redirects=False)
+    r = client.post("/console/leads/p1/pain", data={"csrf": csrf, "pain": "roof"}, follow_redirects=False)
+    assert "notice=lead_rejected" in r.headers["location"]
+    assert deal_store["deals"] == [("p1", {"pain_override": "website"}), ("p1", {"pain_override": None})]
+
+
+def test_assign_sets_owner_and_status_on_every_ticked_lead(client, deal_store):
+    csrf = sign_in(client)
+    r = client.post("/console/leads/assign", data={"csrf": csrf, "ids": ["p1", "p2"], "owner": "Dillon",
+                                                   "status": "no_answer"}, follow_redirects=False)
+    assert "notice=lead_set" in r.headers["location"]
+    assert deal_store["deals"] == [("p1", {"status": "no_answer"}), ("p1", {"owner": "Dillon"}),
+                                   ("p2", {"status": "no_answer"}), ("p2", {"owner": "Dillon"})]
+
+
+def test_assign_with_nothing_ticked_or_nothing_chosen_changes_nothing(client, deal_store):
+    csrf = sign_in(client)
+    for data in ({"csrf": csrf, "owner": "Sam"}, {"csrf": csrf, "ids": ["p1"]},
+                 {"csrf": csrf, "ids": ["p1"], "owner": "Mallory"}):
+        r = client.post("/console/leads/assign", data=data, follow_redirects=False)
+        assert "notice=lead_rejected" in r.headers["location"]
+    assert client.post("/console/leads/assign", data={"csrf": "x", "ids": ["p1"], "owner": "Sam"}).status_code == 403
+    assert deal_store["deals"] == []
+
+
+def test_saving_a_call_list_keeps_the_filters(client, deal_store):
+    csrf = sign_in(client)
+    r = client.post("/console/calllists", data={"csrf": csrf, "name": " Pueblo   phone ", "market": "pueblo",
+                                                "pain": "phone", "status": "", "owner": ""}, follow_redirects=False)
+    assert r.headers["location"].startswith("/console/calllists/cl1")
+    [(name, filters)] = deal_store["lists"]
+    assert name == "Pueblo phone" and filters["market"] == ["pueblo"] and filters["pain"] == ["phone"]
+    r = client.post("/console/calllists", data={"csrf": csrf, "name": ""}, follow_redirects=False)
+    assert "notice=lead_rejected" in r.headers["location"]
+
+
+def test_a_call_list_renders_its_leads_and_exports_them(client, deal_store):
+    sign_in(client)
+    page = client.get("/console/calllists/cl1").text
+    assert "Pueblo phone" in page and "Patriot Roofing" in page and "Pueblo · Phone / AI voicemail" in page
+    index = client.get("/console/calllists").text
+    assert 'href="/console/calllists/cl1"' in index
+    csv = client.get("/console/calllists/cl1/export.csv")
+    assert csv.status_code == 200 and "Patriot Roofing" in csv.text
+    assert 'filename="pueblo-phone-' in csv.headers["content-disposition"]
+    assert client.get("/console/calllists/nope").status_code == 404
 
 
 # ── On the prospect page ──────────────────────────────────────────────────────
 
 
-def _prospect(deal=None):
-    return views.render_audit(audit={"audit_id": "a1", "prospect_id": "p1", "scores": {}, "report_slug": "x"},
-                              prospect={"business_name": "Patriot Roofing"}, checks=[], definitions={},
+def _prospect(deal=None, prospect=None, operators=()):
+    return views.render_audit(audit={"audit_id": "a1", "prospect_id": "p1", "scores": {}, "report_slug": "x",
+                                     "pain_point": "phone"},
+                              prospect={"business_name": "Patriot Roofing", **(prospect or {})}, checks=[],
+                              definitions={},
                               findings={"status": "approved", "selected": [1, 2, 3],
                                         "findings": [{"ordinal": i, "what_we_saw": f"s{i}"} for i in range(1, 7)]},
-                              evidence=[], csrf="t", deal=deal)
+                              evidence=[], csrf="t", deal=deal, operators=operators)
 
 
-def test_the_prospect_page_sets_the_deal_stage_too():
-    page = _prospect()
-    assert 'action="/console/leads/p1/stage"' in page and '<option value="auto" selected>' in page
+def test_the_prospect_page_sets_status_owner_and_pain():
+    page = _prospect(operators=("Dillon",))
+    assert 'action="/console/leads/p1/status"' in page and '<option value="new" selected>' in page
+    assert 'action="/console/leads/p1/owner"' in page and '<option value="Dillon">' in page
+    assert 'action="/console/leads/p1/pain"' in page and "Automatic (Phone / AI voicemail)" in page
 
 
-def test_a_hand_set_stage_replaces_the_next_email_prompt():
-    page = _prospect(deal={"stage": "call_booked"})
-    assert "Deal stage: Call booked" in page and "Write email" not in page
-    assert '<option value="call_booked" selected>' in page
+def test_a_status_that_ends_talks_replaces_the_next_email_prompt():
+    page = _prospect(deal={"status": "call_booked", "owner": "Dillon"}, operators=("Dillon",))
+    assert "Status: Call booked" in page and "Write email" not in page
+    assert '<option value="call_booked" selected>' in page and '<option value="Dillon" selected>' in page

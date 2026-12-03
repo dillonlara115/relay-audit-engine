@@ -886,16 +886,70 @@ def get_deal(prospect_id: str) -> dict[str, Any] | None:
     return snap.to_dict() if snap.exists else None
 
 
-def set_deal_stage(prospect_id: str, stage: str | None) -> None:
-    """Set, or with None clear, the hand-set stage. Every change is kept in
-    history, so when a call was booked or a job won stays answerable."""
+def set_deal(prospect_id: str, **fields: str | None) -> None:
+    """Set, or with None clear, what a person decides about a lead: status,
+    owner, pain_override. Every change is kept in history, so when a call was
+    booked, or who had the lead before, stays answerable."""
+    allowed = {"status", "owner", "pain_override"}
+    unknown = set(fields) - allowed
+    if unknown:
+        raise ValueError(f"not a deal field: {sorted(unknown)}")
     now = utcnow()
+    doc: dict[str, Any] = {"prospect_id": prospect_id, "updated_at": now}
+    for name, value in fields.items():
+        doc[name] = value if value else firestore.DELETE_FIELD
+    doc["history"] = firestore.ArrayUnion(
+        [{"field": name, "value": value or "", "at": now} for name, value in fields.items()])
+    get_client().collection(DEALS).document(prospect_id).set(doc, merge=True)
+
+
+def retire_deal_stage(prospect_id: str, status: str) -> None:
+    """The backfill: the old hand-set stage becomes a status, once."""
     get_client().collection(DEALS).document(prospect_id).set({
-        "prospect_id": prospect_id,
-        "stage": stage if stage else firestore.DELETE_FIELD,
-        "updated_at": now,
-        "history": firestore.ArrayUnion([{"stage": stage or "auto", "at": now}]),
+        "status": status, "stage": firestore.DELETE_FIELD, "updated_at": utcnow(),
     }, merge=True)
+
+
+def all_prospects() -> list[dict[str, Any]]:
+    """Every prospect, one stream. The master list filters in memory: a few
+    thousand small docs is one read, and every filter combination would
+    otherwise need its own composite index."""
+    return [{"place_id": snap.id, **(snap.to_dict() or {})}
+            for snap in get_client().collection(PROSPECTS).stream()]
+
+
+def finished_audits() -> list[dict[str, Any]]:
+    """Every audit that reached a score. Ordering on finished_at keeps only
+    the docs that have one; a single-field index, kept by default."""
+    query = get_client().collection(AUDITS).order_by("finished_at")
+    return [{"audit_id": snap.id, **(snap.to_dict() or {})} for snap in query.stream()]
+
+
+# ── Call lists ────────────────────────────────────────────────────────────────
+# A saved filter over the master list, not a snapshot: a later sweep's leads
+# land in every list whose filters they match.
+
+CALL_LISTS = "call_lists"
+
+
+def all_call_lists() -> list[dict[str, Any]]:
+    query = get_client().collection(CALL_LISTS).order_by("created_at")
+    return [{"id": snap.id, **(snap.to_dict() or {})} for snap in query.stream()]
+
+
+def get_call_list(list_id: str) -> dict[str, Any] | None:
+    snap = get_client().collection(CALL_LISTS).document(list_id).get()
+    return {"id": snap.id, **(snap.to_dict() or {})} if snap.exists else None
+
+
+def create_call_list(name: str, filters: Mapping[str, Any]) -> str:
+    ref = get_client().collection(CALL_LISTS).document()
+    ref.set({"name": name, "filters": dict(filters), "created_at": utcnow()})
+    return ref.id
+
+
+def delete_call_list(list_id: str) -> None:
+    get_client().collection(CALL_LISTS).document(list_id).delete()
 
 
 def published_audits() -> list[dict[str, Any]]:

@@ -1,0 +1,67 @@
+"""A prospect's primary pain, for building call lists. Internal only.
+
+Two buckets, named for what we would sell them:
+
+  phone    the leak is after the click: nobody can book, text, or reach them
+           after hours. The pitch is an answering and booking service.
+  website  the leak is before the call: they are hard to find, or the site
+           loses the homeowner on the way to the phone.
+
+This label never reaches a contractor. The crawl cannot see a phone system,
+so "phone" is a read of the site's booking signals, not a claim about their
+voicemail; report copy keeps its own rules (app/checks/booked.py, B3).
+
+Derived when an audit is scored and stored on the audit; a person can
+override it on the deal, and the override wins.
+"""
+
+from __future__ import annotations
+
+from typing import Mapping
+
+from app.scoring import Score
+
+PHONE = "phone"
+WEBSITE = "website"
+
+LABELS: dict[str, str] = {PHONE: "Phone / AI voicemail", WEBSITE: "Website"}
+SHORT: dict[str, str] = {PHONE: "Phone", WEBSITE: "Website"}
+CHOICES: tuple[tuple[str, str], ...] = (("auto", "Automatic"), (PHONE, LABELS[PHONE]),
+                                        (WEBSITE, LABELS[WEBSITE]))
+
+# The Booked checks that say "a homeowner cannot reach a person or a time
+# without waiting": self-serve booking, a text option, after-hours coverage.
+PHONE_CHECKS = frozenset({"B1", "B3", "B7"})
+
+
+def derive(score: Score, failed: frozenset[str]) -> str | None:
+    """PHONE, WEBSITE, or None when the audit cannot honestly say.
+
+    score.normalized(name) / score.sections[name].nominal puts Found ("found",
+    out of 30), Chosen ("chosen", 30) and Booked ("booked", 40) on one 0..1
+    scale. score.partial is True when too much went unmeasured to segment.
+    `failed` holds the codes of checks that ran and failed, e.g. {"B3", "C2"}.
+    """
+    # TODO(you): the rule. See the note in the PR / chat for the tradeoffs.
+    raise NotImplementedError
+
+
+def safe_derive(score: Score, failed: frozenset[str]) -> str | None:
+    """derive(), but an audit never fails over a call-list label."""
+    try:
+        return derive(score, failed)
+    except Exception:  # noqa: BLE001 - a label is additive, never fatal
+        return None
+
+
+def effective(audit_pain: str | None, override: str | None) -> tuple[str | None, bool]:
+    """(pain, overridden). A person's call beats the rule."""
+    if override in LABELS:
+        return override, True
+    return (audit_pain if audit_pain in LABELS else None), False
+
+
+def failed_codes(statuses: Mapping[str, str]) -> frozenset[str]:
+    from app.status import FAIL
+
+    return frozenset(code for code, status in statuses.items() if status == FAIL)

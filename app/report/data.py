@@ -21,7 +21,9 @@ FINDINGS_REQUIRED = 3
 # payload that says "band" is not. Verified against a real page where the
 # substring version false-flagged exactly that word.
 FORBIDDEN_PAYLOAD_TERMS = ("score", "band", "segment", "leaky", "dialed",
-                           "invisible pro", "both broken", "partial")
+                           "invisible pro", "both broken", "partial",
+                           # The master list's internal pain bucket (app/painpoint.py).
+                           "pain_point", "ai voicemail")
 
 
 def forbidden_terms_in(text: str) -> list[str]:

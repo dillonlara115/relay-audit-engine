@@ -19,6 +19,7 @@ from rich import box
 from rich.console import Console
 from rich.table import Table
 
+from app import painpoint
 from app.checks.definitions import CHECK_DEFINITIONS, MEASUREMENT, section_points
 from app.config import ConfigError, get_config
 from app.gate import GATE_FAIL, GATE_PASS, GATE_REVIEW
@@ -853,11 +854,51 @@ def rescore(
                        "booked": score.booked, "total": score.total},
             "band": score.band,
             "segment": score.segment,
+            "pain_point": painpoint.safe_derive(score, painpoint.failed_codes(statuses)),
             "partial": score.partial,
             "partial_sections": list(score.partial_sections),
             "rescored_at": store.utcnow(),
         })
     console.print(f"rescored [bold]{len(audits)}[/] audits, [bold]{moved}[/] changed")
+
+
+# ── master list backfill ──────────────────────────────────────────────────────
+
+
+@app.command("backfill-leads")
+def backfill_leads(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Count what would change, write nothing."),
+) -> None:
+    """Bring older data onto the master list's terms. Safe to run twice.
+
+    Every scored audit gets a pain_point from its stored check results, and
+    every deal's old hand-set stage becomes a status (lost reads as Not
+    interested). Scores are recomputed only to read the pain; they are not
+    written back here, which is what rescore is for.
+    """
+    from app.console import leads
+
+    definitions = store.all_check_defs()
+    pains = {"phone": 0, "website": 0, "unknown": 0}
+    for audit in store.finished_audits():
+        statuses = {c["code"]: c["status"] for c in store.audit_checks(audit["audit_id"]) if c.get("code")}
+        score = compute(outcomes_from(statuses, definitions))
+        pain = painpoint.safe_derive(score, painpoint.failed_codes(statuses))
+        pains[pain or "unknown"] += 1
+        if not dry_run and audit.get("pain_point") != pain:
+            store.update_audit(audit["audit_id"], {"pain_point": pain})
+
+    moved = 0
+    for pid, deal in store.all_deals().items():
+        stage = deal.get("stage")
+        if stage and not deal.get("status") and stage in leads.LEGACY_STAGE:
+            moved += 1
+            if not dry_run:
+                store.retire_deal_stage(pid, leads.LEGACY_STAGE[stage])
+    verb = "would set" if dry_run else "set"
+    console.print(f"pain points {verb}: [bold]{pains['phone']}[/] phone, [bold]{pains['website']}[/] website, "
+                  f"[bold]{pains['unknown']}[/] not known")
+    console.print(f"deal stages {'to move' if dry_run else 'moved'} to status: [bold]{moved}[/]")
 
 
 # ── call list ─────────────────────────────────────────────────────────────────

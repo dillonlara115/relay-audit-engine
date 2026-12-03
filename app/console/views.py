@@ -103,7 +103,8 @@ def css_href() -> str:
 NAV_GROUPS = [
     ("Prospecting", [("/console", "overview", "Overview", "home"),
                      ("/console/add", "add", "Add a roofer", "pin"),
-                     ("/console/leads", "leads", "Leads", "user"),
+                     ("/console/leads", "leads", "Master list", "user"),
+                     ("/console/calllists", "calllists", "Call lists", "phone"),
                      ("/console/batches", "batches", "Sweeps", "list"),
                      ("/console/templates", "templates", "Email templates", "mail")]),
     ("System", [("/console/jobs", "jobs", "Jobs", "activity")]),
@@ -134,7 +135,7 @@ NOTICES = {
     "not_sent": "Email not sent.",
     "text_sent": "Text sent.",
     "text_not_sent": "Text not sent.",
-    "stage_set": "Stage updated.",
+    "lead_set": "Lead updated.",
     "hunter_done": "Hunter search finished.",
     "screenshot_replaced": "Screenshot replaced.",
     "technical_done": "Technical audit updated.",
@@ -149,7 +150,7 @@ NOTICES = {
     "reach_map_failed": "Map not added.",
     "screenshot_rejected": "Screenshot not replaced.",
     "hunter_failed": "Hunter search did not run.",
-    "stage_rejected": "Stage not changed.",
+    "lead_rejected": "Nothing changed.",
     "quo_added": "Added to Quo.",
     "quo_failed": "Not added to Quo.",
     "queued": "Audits queued.",
@@ -548,6 +549,8 @@ def render_job(job: Mapping[str, Any], *, csrf: str,
         followup = "return"
     elif status == "done" and result.get("batch_id"):
         followup = "sweep" if job.get("kind") == "sweep" else "batch"
+        if followup == "sweep" and result.get("dispatch_job_id"):
+            followup = "chained"   # a city run already queued its audits
     vm = {
         "job_id": job_id,
         "label": job.get("label") or job.get("kind") or "",
@@ -558,6 +561,8 @@ def render_job(job: Mapping[str, Any], *, csrf: str,
         "followup": followup,
         "eligible": result.get("eligible", 0),
         "batch_id": result.get("batch_id") or "",
+        "dispatch_job_id": result.get("dispatch_job_id") or "",
+        "market_id": result.get("market_id") or "",
         "market": (job.get("params") or {}).get("market") or "",
         "return_to": return_to,
     }
@@ -1223,7 +1228,9 @@ REPORT_FLOW_STEPS = ("Draft findings", "Choose three", "Publish report", "First 
 
 
 def report_flow(*, audit_id: str, findings_status: str | None, report_slug: str,
-                o: Mapping[str, Any], csrf: str, deal_stage: str = "") -> dict[str, Any]:
+                o: Mapping[str, Any], csrf: str, deal: Mapping[str, Any] | None = None,
+                prospect: Mapping[str, Any] | None = None, audit_pain: str | None = None,
+                operators: Sequence[str] = ()) -> dict[str, Any]:
     """Where this prospect is in draft, choose, publish, email, follow up,
     and the one thing to do next. The page puts this at the top so the next
     step is never somewhere the operator has to remember."""
@@ -1296,18 +1303,22 @@ def report_flow(*, audit_id: str, findings_status: str | None, report_slug: str,
                        "something new.",
                "cta": opener(f"Write email {n}", primary=bool(o.get("due"))), "secondary": open_report}
 
-    # A stage set by hand outranks the ledger: once a call is booked, the
+    # A status set by hand outranks the ledger: once a call is booked, the
     # next thing is a conversation, not another email.
+    from app import painpoint
     from app.console import leads as _leads
-    if deal_stage in _leads.MANUAL_STAGES:
-        label = _leads.CHOICE_LABELS[deal_stage]
-        nxt = {"title": f"Deal stage: {label}",
+    status = _leads.status_of(deal or {}, prospect or {})
+    if status in _leads.STOPS_EMAIL:
+        label = _leads.STATUS_LABELS[status]
+        nxt = {"title": f"Status: {label}",
                "body": {"call_booked": "Follow-up emails stopped when the call was booked. "
                                        "Everything from here happens by hand.",
                         "proposal_sent": "Waiting on their answer to the proposal. Follow-up "
                                          "emails are stopped.",
                         "won": "Won. Follow-up emails are stopped.",
-                        "lost": "Marked lost. Follow-up emails are stopped."}[deal_stage],
+                        "not_interested": "Not interested. Follow-up emails are stopped.",
+                        "do_not_contact": "Do not contact. Suppressed for good; nothing more "
+                                          "goes to them."}[status],
                "cta": opener("Open outreach", primary=False), "secondary": open_report}
     nxt.setdefault("secondary", None)
     first_sent = (o.get("emails") or [{}])[0].get("when", "") if sent else ""
@@ -1317,8 +1328,12 @@ def report_flow(*, audit_id: str, findings_status: str | None, report_slug: str,
               "sub": subs.get(i, "")}
              for i, label in enumerate(REPORT_FLOW_STEPS)]
     return {"steps": steps, "stage": stage, "next": nxt,
-            "deal": deal_stage if deal_stage in _leads.MANUAL_STAGES else "auto",
-            "choices": _leads.CHOICES, "manual": sorted(_leads.MANUAL_STAGES)}
+            "status": status, "statuses": [(x.key, x.label) for x in _leads.STATUSES],
+            "stops_email": sorted(_leads.STOPS_EMAIL),
+            "owner": str((deal or {}).get("owner") or ""), "operators": list(operators),
+            "pain": painpoint.effective(audit_pain, (deal or {}).get("pain_override"))[0] or "",
+            "pain_choice": (deal or {}).get("pain_override") or "auto",
+            "pain_choices": painpoint.CHOICES, "pain_labels": painpoint.LABELS}
 
 
 def render_audit(*, audit: Mapping[str, Any], prospect: Mapping[str, Any],
@@ -1333,7 +1348,8 @@ def render_audit(*, audit: Mapping[str, Any], prospect: Mapping[str, Any],
                  signature: str = "Relay for Roofers", sender_name: str = "",
                  templates: Mapping[str, Any] | None = None, mailbox: str = "",
                  quo_from: str = "", sweep_label: str | None = None,
-                 deal: Mapping[str, Any] | None = None) -> str:
+                 deal: Mapping[str, Any] | None = None,
+                 operators: Sequence[str] = ()) -> str:
     """One prospect: scores, findings, outreach, every check, the evidence."""
     from urllib.parse import urlparse
 
@@ -1492,7 +1508,8 @@ def render_audit(*, audit: Mapping[str, Any], prospect: Mapping[str, Any],
                             quo_from=quo_from)
     wf = report_flow(audit_id=audit_id, findings_status=state if findings else None,
                      report_slug=str(audit.get("report_slug") or ""), o=o_vm, csrf=csrf,
-                     deal_stage=str((deal or {}).get("stage") or ""))
+                     deal=deal, prospect=prospect, audit_pain=audit.get("pain_point"),
+                     operators=operators)
     from app import outreach as _outreach
     from app.console import callnotes
     notes = callnotes.build(prospect=prospect, audit=audit, checks=checks, definitions=definitions,
@@ -1509,28 +1526,49 @@ def render_audit(*, audit: Mapping[str, Any], prospect: Mapping[str, Any],
                    notice=notice)
 
 
-def render_leads(rows: Sequence[Mapping[str, Any]], *, view: str = "table", tab: str = "",
-                 q: str = "", csrf: str, notice: tuple[str, str] | None = None) -> str:
-    """Every lead and where it stands, as a table or as a board by stage."""
+def render_leads(rows: Sequence[Mapping[str, Any]], *, filters: Any = None, view: str = "table",
+                 tab: str = "", operators: Sequence[str] = (), call_list: Mapping[str, Any] | None = None,
+                 csrf: str, notice: tuple[str, str] | None = None) -> str:
+    """The master list, or one call list over it: a table, or a board by status."""
     from urllib.parse import urlencode
 
+    from app import painpoint
     from app.console import leads
 
+    f = filters or leads.Filters()
     view = view if view in ("table", "board") else "table"
-    counts = leads.counts(rows)
+    narrowed = leads.apply(rows, f)
+    counts = leads.counts(narrowed)
     # Land on what needs doing; when nothing does, on everything.
     if tab not in dict(leads.TABS):
         tab = "action" if counts["action"] else "all"
-    shown = leads.filter_rows(rows, tab=tab if view == "table" else
-                              ("action" if tab == "action" else "all"), q=q)
+    shown = leads.filter_rows(narrowed, tab=tab if view == "table" else
+                              ("action" if tab == "action" else "all"))
+    query = f.to_query()
+    if call_list is not None:  # the saved filters live on the list, not the URL
+        query = {k: v for k, v in query.items() if k in ("q", "owner")}
 
     def href(**over: str) -> str:
-        params = {"view": view, "tab": tab, "q": q, **over}
+        params = {**query, "view": view, "tab": tab, **over}
         return "?" + urlencode({k: v for k, v in params.items() if v})
 
-    return _render("leads.html", title="Leads", active="leads", csrf=csrf, notice=notice,
-                   view=view, tab=tab, q=q, rows=shown, counts=counts,
+    base = f"/console/calllists/{call_list['id']}" if call_list is not None else "/console/leads"
+    title = str(call_list.get("name") or "Call list") if call_list is not None else "Master list"
+    return _render("leads.html", title=title, active="calllists" if call_list is not None else "leads",
+                   csrf=csrf, notice=notice, view=view, tab=tab, rows=shown, counts=counts,
                    tabs=[(k, label, counts.get(k, 0), href(tab=k)) for k, label in leads.TABS],
                    table_href=href(view="table"), board_href=href(view="board"),
-                   columns=leads.columns(shown), choices=leads.CHOICES,
-                   manual=sorted(leads.MANUAL_STAGES), total=len(rows))
+                   export_href=f"{base}/export.csv{href()}", base=base,
+                   columns=leads.columns(shown), statuses=[(s.key, s.label) for s in leads.STATUSES],
+                   stops_email=sorted(leads.STOPS_EMAIL), operators=list(operators),
+                   pain_choices=painpoint.CHOICES, options=leads.options(rows, operators),
+                   f=f, call_list=call_list, describe=f.describe(), saved=f.to_saved(),
+                   total=len(narrowed), unowned=leads.UNOWNED)
+
+
+def render_call_lists(lists: Sequence[Mapping[str, Any]], *, csrf: str,
+                      notice: tuple[str, str] | None = None) -> str:
+    from app.console import leads
+
+    return _render("calllists.html", title="Call lists", active="calllists", csrf=csrf, notice=notice,
+                   lists=lists, statuses=[s for s in leads.STATUSES if s.key != "do_not_contact"])

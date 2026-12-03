@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_components.html" import page_header, kpi, pill, table_wrap, empty_row, modal_open, modal_close, modal_backdrop %}
 {% from "_outreach.html" import outreach_card %}
-{% from "_scripts.html" import insert_variables, copy_button, send_confirm, modals, stage_confirm, issue_detail %}
+{% from "_scripts.html" import insert_variables, copy_button, send_confirm, modals, status_confirm, issue_detail %}
 {% macro finding_form(action, saw, means, fix, label, note) -%}
 <form class="finding-form" method="post" action="{{ action }}">
   {{ csrf_field(csrf) }}
@@ -66,12 +66,31 @@
   <div class="wf-head">
     <h2 id="wf-title">Report and outreach</h2>
     <div class="wf-tools">
-      <form method="post" action="/console/leads/{{ p.prospect_id }}/stage" class="stage-form"
-            data-name="{{ p.name }}" onsubmit="return stageConfirm(this)">
+      <form method="post" action="/console/leads/{{ p.prospect_id }}/status" class="stage-form"
+            data-name="{{ p.name }}" onsubmit="return statusConfirm(this)">
         {{ csrf_field(csrf) }}
-        <span class="muted text-sm whitespace-nowrap">Deal stage</span>
-        <select name="stage" class="select select-sm" aria-label="Deal stage for {{ p.name }}">
-          {% for k, label in wf.choices %}<option value="{{ k }}"{% if k == wf.deal %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        <span class="muted text-sm whitespace-nowrap">Status</span>
+        <select name="status" class="select select-sm" aria-label="Status for {{ p.name }}">
+          {% for k, label in wf.statuses %}<option value="{{ k }}"{% if k == wf.status %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        <button class="btn btn-sm" type="submit">Set</button>
+      </form>
+      {% if wf.operators %}
+      <form method="post" action="/console/leads/{{ p.prospect_id }}/owner" class="stage-form">
+        {{ csrf_field(csrf) }}
+        <span class="muted text-sm whitespace-nowrap">Owner</span>
+        <select name="owner" class="select select-sm" aria-label="Owner of {{ p.name }}">
+          <option value=""{% if not wf.owner %} selected{% endif %}>Nobody</option>
+          {% for o in wf.operators %}<option value="{{ o }}"{% if o == wf.owner %} selected{% endif %}>{{ o }}</option>{% endfor %}
+        </select>
+        <button class="btn btn-sm" type="submit">Set</button>
+      </form>
+      {% endif %}
+      <form method="post" action="/console/leads/{{ p.prospect_id }}/pain" class="stage-form">
+        {{ csrf_field(csrf) }}
+        <span class="muted text-sm whitespace-nowrap">Pain</span>
+        <select name="pain" class="select select-sm" aria-label="Primary pain for {{ p.name }}">
+          {% for k, label in wf.pain_choices %}<option value="{{ k }}"{% if k == wf.pain_choice %} selected{% endif %}>{% if k == "auto" %}Automatic{% if wf.pain and wf.pain_choice == "auto" %} ({{ wf.pain_labels[wf.pain] }}){% endif %}{% else %}{{ label }}{% endif %}</option>{% endfor %}
         </select>
         <button class="btn btn-sm" type="submit">Set</button>
       </form>
@@ -450,7 +469,7 @@
 {{ modals() }}
 {{ insert_variables() }}
 {{ send_confirm() }}
-{{ stage_confirm(wf.manual) }}
+{{ status_confirm(wf.stops_email) }}
 {{ copy_button() }}
 
 {% for section in sections %}

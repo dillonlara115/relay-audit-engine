@@ -313,6 +313,17 @@
   .search-form .input { @apply w-full; }
   .stage-form { @apply flex flex-row items-center gap-1.5 justify-end; }
   .stage-form .select { @apply w-auto min-w-36; }
+  /* Master list: filters in one row, the search box takes what is left. */
+  .search-form.filters { @apply flex flex-wrap items-end gap-2; }
+  .search-form.filters .search { @apply flex-1 basis-64; }
+  .search-form.filters .input.search { @apply w-auto; }
+  .filter { @apply flex flex-col gap-0.5; }
+  .filter:has(.checkbox) { @apply flex-row items-center gap-1.5 self-center; }
+  .filter .select { @apply w-auto min-w-32; }
+  .toolbar.bulk { @apply mt-2; }
+  .save-list { @apply mb-3; }
+  .save-list summary { @apply cursor-pointer font-semibold flex items-center gap-1.5; }
+  .save-list form { @apply mt-2 flex flex-wrap items-center gap-2; }
   .lastc { @apply inline-flex items-center gap-1.5 text-sm whitespace-nowrap; }
   .lastc .ic { @apply w-4 h-4 text-ink2; }
   .nextstep { @apply text-sm; }

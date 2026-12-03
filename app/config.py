@@ -140,6 +140,10 @@ class Config:
     outreach_mailbox: str = field(default_factory=lambda: _str("OUTREACH_MAILBOX"))
     # The name above the signature line. {{sender_name}} in the templates.
     outreach_sender_name: str = field(default_factory=lambda: _str("OUTREACH_SENDER_NAME"))
+    # The people who work the master list, comma separated ("Dillon, Sam").
+    # Owner is chosen from these; empty means the owner control is hidden.
+    operators: tuple[str, ...] = field(default_factory=lambda: tuple(
+        n.strip() for n in _str("OPERATORS").split(",") if n.strip()))
     # Emails the console will send in one UTC day before refusing. Criteria
     # section 7 puts target volume near a hundred a month.
     outreach_daily_cap: int = field(default_factory=lambda: _int("OUTREACH_DAILY_CAP", 40))

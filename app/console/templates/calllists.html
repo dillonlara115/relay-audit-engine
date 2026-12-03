@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "_components.html" import page_header, pill, table_wrap, empty_row %}
+{% block body %}
+{{ page_header("Call lists", "Saved filters over the master list, by city, pain point, status or owner. A list is never a snapshot: leads from later sweeps join it on their own.",
+               primary_html='<a class="btn btn-primary" href="/console/leads">Build one from the master list</a>'|safe) }}
+
+{% call table_wrap(sortable=false) %}
+<thead><tr><th>Call list</th><th class="num">Leads</th>
+{% for s in statuses %}<th class="num">{{ s.label }}</th>{% endfor %}</tr></thead>
+<tbody>
+{% for cl in lists %}
+<tr>
+<td><a href="/console/calllists/{{ cl.id }}">{{ cl.name }}</a><div class="muted text-sm">{{ cl.describe }}</div></td>
+<td class="num"><b>{{ cl.total }}</b>{% if cl.counts.action %}<div class="text-sm">{{ pill("warn", cl.counts.action ~ " need action") }}</div>{% endif %}</td>
+{% for s in statuses %}<td class="num{{ ' muted' if not cl.counts[s.key] else '' }}">{{ cl.counts[s.key] }}</td>{% endfor %}
+</tr>
+{% else %}
+{{ empty_row(2 + statuses|length, 'No call lists yet. Filter the <a href="/console/leads">master list</a>, then save the filter.'|safe) }}
+{% endfor %}
+</tbody>{% endcall %}
+{% endblock %}

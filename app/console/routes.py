@@ -183,10 +183,17 @@ async def run_screen(request: Request) -> Response:
 
 @router.post("/sweep")
 async def start_sweep(request: Request, market: str = Form(...),
-                      limit: int = Form(100), csrf: str = Form(None)) -> Response:
-    return await _start(request, csrf, jobs.KIND_SWEEP,
-                        {"market": market, "limit": max(1, min(int(limit), 300))},
-                        f"Sweep {market}")
+                      limit: int = Form(100), audit_limit: int = Form(0),
+                      csrf: str = Form(None)) -> Response:
+    """Run a city: sweep it, and with an audit limit, audit the passers too.
+    The sweep job queues the audits itself when it finishes; leads land on
+    the master list as each audit is scored."""
+    audit_limit = max(0, min(int(audit_limit), 300))
+    params: dict[str, Any] = {"market": market, "limit": max(1, min(int(limit), 300))}
+    if audit_limit:
+        params["audit_limit"] = audit_limit
+    label = f"Run {market}, audit up to {audit_limit}" if audit_limit else f"Sweep {market}"
+    return await _start(request, csrf, jobs.KIND_SWEEP, params, label)
 
 
 @router.post("/dispatch")
@@ -446,63 +453,270 @@ async def hunter_search(request: Request, batch_id: str = Form(""), audit_ids: s
     return _redirect(target + "#email" if explicit and back.startswith("/console/audits/") else target)
 
 
-# ── Leads ─────────────────────────────────────────────────────────────────────
+# ── Master list ───────────────────────────────────────────────────────────────
+# Every prospect any sweep found, one row each. Status, owner and pain are a
+# person's call (deals/{prospect_id}); the email stage is the ledger's. Call
+# lists are saved filters over the same rows.
+
+
+def _master_rows() -> list[dict[str, Any]]:
+    """One read per collection; the rows are assembled in leads.build."""
+    from app.console import leads
+
+    return leads.build(audits=store.finished_audits(), sequences=store.all_sequences(),
+                       prospects={p["place_id"]: p for p in store.all_prospects() if p.get("place_id")},
+                       touches=store.all_touches(), replies=store.all_replies(),
+                       deals=_soft(store.all_deals, {}))
+
+
+def _csv_response(records: list[dict[str, Any]], columns: tuple[str, ...], name: str) -> Response:
+    import csv
+    import io
+
+    from fastapi.responses import StreamingResponse
+
+    def stream():
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        yield "\ufeff"
+        writer.writerow(columns)
+        yield buf.getvalue(); buf.seek(0); buf.truncate(0)
+        for record in records:
+            writer.writerow([record.get(c, "") for c in columns])
+            yield buf.getvalue(); buf.seek(0); buf.truncate(0)
+
+    return StreamingResponse(stream(), media_type="text/csv; charset=utf-8",
+                             headers={**_HTML_HEADERS,
+                                      "Content-Disposition": f'attachment; filename="{name}"'})
+
+
+def _console_base(request: Request) -> str:
+    scheme = request.headers.get("x-forwarded-proto") or request.url.scheme
+    return f"{scheme}://{_host(request) or request.url.netloc}"
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "leads"
 
 
 @router.get("/leads")
-async def leads_screen(request: Request, view: str = "table", tab: str = "", q: str = "") -> Response:
-    """Every prospect with a published report or any contact, by stage. One
-    read per collection; the rows are assembled in leads.build."""
+async def leads_screen(request: Request, view: str = "table", tab: str = "") -> Response:
+    """The master list, narrowed by the query string's filters."""
     from app.console import leads
 
-    def load() -> list[dict[str, Any]]:
-        published = store.published_audits()
-        sequences = store.all_sequences()
-        touches = store.all_touches()
-        replies = store.all_replies()
-        deals = _soft(store.all_deals, {})
-        ids = ({str(a.get("prospect_id")) for a in published}
-               | {str(s.get("prospect_id")) for s in sequences} | {pid for pid, _ in touches})
-        return leads.build(published=published, sequences=sequences,
-                           prospects=store.prospects_by_id(ids),
-                           touches=touches, replies=replies, deals=deals)
-
-    rows = await asyncio.to_thread(load)
-    return _page(views.render_leads(rows, view=view, tab=tab, q=q, csrf=csrf_token(request),
-                                    notice=_notice(request)))
+    filters = leads.Filters.from_query(request.query_params)
+    rows = await asyncio.to_thread(_master_rows)
+    return _page(views.render_leads(rows, filters=filters, view=view, tab=tab,
+                                    operators=get_config().operators,
+                                    csrf=csrf_token(request), notice=_notice(request)))
 
 
-@router.post("/leads/{prospect_id}/stage")
-async def set_lead_stage(prospect_id: str, request: Request, stage: str = Form("auto"),
-                         csrf: str = Form(None)) -> Response:
-    """Set the stage a person decides: call booked, proposal sent, won, lost,
-    or back to automatic. Any of the four closes an open email sequence, so
-    no follow-up reaches someone already in talks. Sends nothing."""
-    if not check_csrf(request, csrf):
-        return Response(status_code=403, content="stale form, reload the page")
+@router.get("/leads/export.csv")
+async def export_leads(request: Request, tab: str = "all") -> Response:
+    from datetime import datetime, timezone
+
+    from app.console import leads
+
+    filters = leads.Filters.from_query(request.query_params)
+    rows = await asyncio.to_thread(_master_rows)
+    shown = leads.filter_rows(leads.apply(rows, filters), tab=tab)
+    name = f"master-list-{datetime.now(timezone.utc):%Y%m%d}.csv"
+    return _csv_response(leads.csv_rows(shown, console_base=_console_base(request)),
+                         leads.CSV_COLUMNS, name)
+
+
+def _apply_status(prospect_id: str, status: str) -> str:
+    """Record a status and its side effects. Any status past a conversation
+    closes an open email sequence, so no follow-up reaches someone already in
+    talks or who said no. Do not contact also suppresses, permanently, the
+    same as the suppression form. Sends nothing."""
     from app import outreach
     from app.console import leads
 
-    back = _back(request, "/console/leads")
-    if stage not in leads.CHOICE_LABELS:
-        return _redirect(_with_notice(back, "stage_rejected", f"Not a stage: {stage}"))
-    label = leads.CHOICE_LABELS[stage]
-
-    def apply() -> str:
-        store.set_deal_stage(prospect_id, None if stage == "auto" else stage)
-        if stage not in leads.MANUAL_STAGES:
-            return "Back to automatic."
+    label = leads.STATUS_LABELS[status]
+    store.set_deal(prospect_id, status=status)
+    said = f"{label}."
+    if status == "do_not_contact":
+        store.add_suppression("place_id", prospect_id, "do not contact (master list)")
+        store.mark_suppressed(prospect_id, "do not contact (master list)")
+        said = f"{label}. Suppressed for good."
+    if status in leads.STOPS_EMAIL:
         row = store.get_sequence(prospect_id)
         if row:
             seq = outreach.Sequence.from_dict(row)
-            closed = outreach.close(seq, f"deal: {label.lower()}")
+            closed = outreach.close(seq, f"status: {label.lower()}")
             if closed is not seq:
                 store.save_sequence(closed)
-                return f"{label}. Follow-up emails stopped."
-        return f"{label}."
+                said += " Follow-up emails stopped."
+    return said
+
+
+@router.post("/leads/{prospect_id}/status")
+async def set_lead_status(prospect_id: str, request: Request, status: str = Form(...),
+                          csrf: str = Form(None)) -> Response:
+    if not check_csrf(request, csrf):
+        return Response(status_code=403, content="stale form, reload the page")
+    from app.console import leads
+
+    back = _back(request, "/console/leads")
+    if status not in leads.BY_KEY:
+        return _redirect(_with_notice(back, "lead_rejected", f"Not a status: {status}"))
+    detail = await asyncio.to_thread(_apply_status, prospect_id, status)
+    return _redirect(_with_notice(back, "lead_set", detail))
+
+
+@router.post("/leads/{prospect_id}/owner")
+async def set_lead_owner(prospect_id: str, request: Request, owner: str = Form(""),
+                         csrf: str = Form(None)) -> Response:
+    if not check_csrf(request, csrf):
+        return Response(status_code=403, content="stale form, reload the page")
+    back = _back(request, "/console/leads")
+    if owner and owner not in get_config().operators:
+        return _redirect(_with_notice(back, "lead_rejected", f"Not an operator: {owner}"))
+    await asyncio.to_thread(store.set_deal, prospect_id, owner=owner or None)
+    return _redirect(_with_notice(back, "lead_set", f"Owner: {owner}." if owner else "Unowned."))
+
+
+@router.post("/leads/{prospect_id}/pain")
+async def set_lead_pain(prospect_id: str, request: Request, pain: str = Form("auto"),
+                        csrf: str = Form(None)) -> Response:
+    if not check_csrf(request, csrf):
+        return Response(status_code=403, content="stale form, reload the page")
+    from app import painpoint
+
+    back = _back(request, "/console/leads")
+    if pain != "auto" and pain not in painpoint.LABELS:
+        return _redirect(_with_notice(back, "lead_rejected", f"Not a pain point: {pain}"))
+    await asyncio.to_thread(store.set_deal, prospect_id,
+                            pain_override=None if pain == "auto" else pain)
+    said = "Pain point back to automatic." if pain == "auto" else f"Pain point: {painpoint.LABELS[pain]}."
+    return _redirect(_with_notice(back, "lead_set", said))
+
+
+@router.post("/leads/assign")
+async def assign_leads(request: Request) -> Response:
+    """One status or owner for every checked row. Same side effects per row as
+    the single-row forms."""
+    from app.console import leads
+
+    form = await request.form()
+    if not check_csrf(request, form.get("csrf")):
+        return Response(status_code=403, content="stale form, reload the page")
+    back = _back(request, "/console/leads")
+    ids = [str(i) for i in form.getlist("ids") if str(i).strip()]
+    status = str(form.get("status") or "")
+    owner = str(form.get("owner") or "")
+    if not ids:
+        return _redirect(_with_notice(back, "lead_rejected", "Tick at least one lead first."))
+    if status and status not in leads.BY_KEY:
+        return _redirect(_with_notice(back, "lead_rejected", f"Not a status: {status}"))
+    if owner and owner != leads.UNOWNED and owner not in get_config().operators:
+        return _redirect(_with_notice(back, "lead_rejected", f"Not an operator: {owner}"))
+    if not status and not owner:
+        return _redirect(_with_notice(back, "lead_rejected", "Choose a status or an owner."))
+
+    def apply() -> str:
+        for pid in ids:
+            if status:
+                _apply_status(pid, status)
+            if owner:
+                store.set_deal(pid, owner=None if owner == leads.UNOWNED else owner)
+        what = " and ".join(x for x in (
+            f"status {leads.STATUS_LABELS[status]}" if status else "",
+            ("no owner" if owner == leads.UNOWNED else f"owner {owner}") if owner else "") if x)
+        return f"{len(ids)} lead{'s' if len(ids) != 1 else ''} set to {what}."
 
     detail = await asyncio.to_thread(apply)
-    return _redirect(_with_notice(back, "stage_set", detail))
+    return _redirect(_with_notice(back, "lead_set", detail))
+
+
+# ── Call lists ────────────────────────────────────────────────────────────────
+
+
+@router.get("/calllists")
+async def call_lists_screen(request: Request) -> Response:
+    from app.console import leads
+
+    def load() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        return store.all_call_lists(), _master_rows()
+
+    saved, rows = await asyncio.to_thread(load)
+    summaries = []
+    for cl in saved:
+        f = leads.Filters.from_query(cl.get("filters") or {})
+        mine = leads.apply(rows, f)
+        summaries.append({"id": cl["id"], "name": cl.get("name") or "Untitled", "describe": f.describe(),
+                          "counts": leads.counts(mine), "total": len(mine)})
+    return _page(views.render_call_lists(summaries, csrf=csrf_token(request), notice=_notice(request)))
+
+
+@router.post("/calllists")
+async def create_call_list(request: Request) -> Response:
+    """Save the master list's current filters under a name."""
+    from app.console import leads
+
+    form = await request.form()
+    if not check_csrf(request, form.get("csrf")):
+        return Response(status_code=403, content="stale form, reload the page")
+    name = " ".join(str(form.get("name") or "").split())[:80]
+    filters = leads.Filters.from_query(form)
+    back = _back(request, "/console/leads")
+    if not name:
+        return _redirect(_with_notice(back, "lead_rejected", "Give the call list a name."))
+    list_id = await asyncio.to_thread(store.create_call_list, name, filters.to_saved())
+    return _redirect(_with_notice(f"/console/calllists/{list_id}", "lead_set", f"Saved {name}."))
+
+
+async def _call_list_rows(list_id: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    def load() -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        cl = store.get_call_list(list_id)
+        return cl, (_master_rows() if cl else [])
+    return await asyncio.to_thread(load)
+
+
+@router.get("/calllists/{list_id}")
+async def call_list_screen(list_id: str, request: Request, view: str = "table",
+                           tab: str = "") -> Response:
+    from app.console import leads
+
+    cl, rows = await _call_list_rows(list_id)
+    if cl is None:
+        return Response(status_code=404, content="no such call list")
+    saved = leads.Filters.from_query(cl.get("filters") or {})
+    # The search box and an owner quick-filter narrow the saved list further.
+    owner = request.query_params.get("owner") or ""
+    narrowed = leads.Filters(**{**saved.__dict__, "q": request.query_params.get("q") or "",
+                                "owner": owner or saved.owner})
+    return _page(views.render_leads(rows, filters=narrowed, view=view, tab=tab,
+                                    operators=get_config().operators, call_list=cl,
+                                    csrf=csrf_token(request), notice=_notice(request)))
+
+
+@router.get("/calllists/{list_id}/export.csv")
+async def export_call_list(list_id: str, request: Request, tab: str = "all") -> Response:
+    from datetime import datetime, timezone
+
+    from app.console import leads
+
+    cl, rows = await _call_list_rows(list_id)
+    if cl is None:
+        return Response(status_code=404, content="no such call list")
+    saved = leads.Filters.from_query(cl.get("filters") or {})
+    owner = request.query_params.get("owner") or saved.owner
+    f = leads.Filters(**{**saved.__dict__, "owner": owner})
+    shown = leads.filter_rows(leads.apply(rows, f), tab=tab)
+    name = f"{_slug(str(cl.get('name') or 'call-list'))}-{datetime.now(timezone.utc):%Y%m%d}.csv"
+    return _csv_response(leads.csv_rows(shown, console_base=_console_base(request)),
+                         leads.CSV_COLUMNS, name)
+
+
+@router.post("/calllists/{list_id}/delete")
+async def delete_call_list(list_id: str, request: Request, csrf: str = Form(None)) -> Response:
+    """Deletes the saved filter only. No lead, status or owner changes."""
+    if not check_csrf(request, csrf):
+        return Response(status_code=403, content="stale form, reload the page")
+    await asyncio.to_thread(store.delete_call_list, list_id)
+    return _redirect(_with_notice("/console/calllists", "lead_set", "Call list deleted. No lead changed."))
 
 
 # ── Batches ───────────────────────────────────────────────────────────────────
@@ -826,7 +1040,7 @@ async def audit_screen(audit_id: str, request: Request) -> Response:
         templates=templates,
         mailbox=get_config().outreach_mailbox,
         quo_from=get_config().quo_from,
-        deal=deal,
+        deal=deal, operators=get_config().operators,
         sweep_label="Added by hand" if audit.get("batch_id") == MANUAL_BATCH else None,
     ))
 

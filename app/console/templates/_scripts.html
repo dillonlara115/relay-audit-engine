@@ -284,16 +284,20 @@ function sendConfirm(form) {
 </script>
 {%- endmacro %}
 
-{#- Choosing a deal stage closes the email sequence. Say so before it does.
-    Forms opt in with onsubmit="return stageConfirm(this)" and data-name. -#}
-{% macro stage_confirm(manual) -%}
+{#- Some statuses close the email sequence, and Do not contact suppresses
+    for good. Say so before it happens. Forms opt in with
+    onsubmit="return statusConfirm(this)" and data-name. -#}
+{% macro status_confirm(stops_email) -%}
 <script>
-  var MANUAL_STAGES = {{ manual|tojson }};
-  function stageConfirm(form) {
-    var sel = form.elements.stage;
-    if (MANUAL_STAGES.indexOf(sel.value) === -1) return true;
+  var STOPS_EMAIL = {{ stops_email|tojson }};
+  function statusConfirm(form) {
+    var sel = form.elements.status;
+    if (!sel || STOPS_EMAIL.indexOf(sel.value) === -1) return true;
     var label = sel.options[sel.selectedIndex].text;
-    return confirm('Move ' + form.dataset.name + ' to ' + label + '? Any follow-up emails still scheduled will stop.');
+    var who = form.dataset.name || 'the ticked leads';
+    if (sel.value === 'do_not_contact')
+      return confirm('Mark ' + who + ' Do not contact? This suppresses them for good and stops any follow-up emails. There is no undo here.');
+    return confirm('Move ' + who + ' to ' + label + '? Any follow-up emails still scheduled will stop.');
   }
 </script>
 {%- endmacro %}

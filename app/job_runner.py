@@ -58,12 +58,38 @@ async def run_sweep_job(job_id: str, params: Mapping[str, Any]) -> dict[str, Any
         jobs.log, job_id,
         f"Done. {counts['found']} ingested, {len(result.continuing)} eligible to audit.",
     )
-    return {
+    out = {
         "batch_id": result.batch_id,
         "market_id": result.market_id,
         "eligible": len(result.continuing),
         **counts,
     }
+    audit_limit = int(params.get("audit_limit") or 0)
+    if audit_limit and result.continuing:
+        out["dispatch_job_id"] = await asyncio.to_thread(
+            queue_dispatch, job_id, batch_id=result.batch_id, market=market, limit=audit_limit)
+    elif audit_limit:
+        await asyncio.to_thread(jobs.log, job_id, "Nobody passed the gate, so no audits queued.")
+    return out
+
+
+def queue_dispatch(job_id: str, *, batch_id: str, market: str, limit: int) -> str:
+    """Run a city's second half: a dispatch job over this sweep's batch, the
+    same job the Audit button queues. Suppression and the gate are checked
+    there, not here. A dispatch that cannot be queued says so on the sweep
+    job rather than failing it, since the sweep itself finished."""
+    from app.tools.pubsub import publish_job
+
+    dispatch_id = jobs.create(jobs.KIND_DISPATCH, {"batch_id": batch_id, "market": market, "limit": limit},
+                              label=f"Audit {market}, up to {limit}")
+    try:
+        publish_job(dispatch_id, jobs.KIND_DISPATCH)
+    except Exception as exc:  # noqa: BLE001 - say so, keep the sweep's result
+        jobs.fail(dispatch_id, f"could not queue: {exc}")
+        jobs.log(job_id, f"Could not queue the audits ({exc}). Start them from this page.")
+        return dispatch_id
+    jobs.log(job_id, f"Queued audits for up to {limit} passers: job {dispatch_id}")
+    return dispatch_id
 
 
 # ── dispatch ──────────────────────────────────────────────────────────────────
