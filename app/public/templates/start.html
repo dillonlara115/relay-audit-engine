@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block head %}{% if site_key %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}{% endblock %}
+{% block body %}
+<h1>See what a homeowner finds when they look for you</h1>
+<p class="lede">A free check of your website and Google listing, the way a homeowner with a leak sees it on their phone. It takes about two minutes, and we email you the link.</p>
+{% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+<form class="card" method="post" action="/check">
+  <label for="business">Business name</label>
+  <input id="business" name="business" type="text" value="{{ business or '' }}" required maxlength="120" autocomplete="organization" placeholder="As it appears on Google">
+  <label for="town">Town you work from</label>
+  <input id="town" name="town" type="text" value="{{ town or '' }}" required maxlength="80" autocomplete="address-level2" placeholder="Colorado Springs, CO">
+  <label for="email">Your email</label>
+  <input id="email" name="email" type="email" value="{{ email or '' }}" required maxlength="254" autocomplete="email">
+  <p class="hint">We send your link here, once. No newsletter.</p>
+  {% if site_key %}<div class="cf-turnstile" data-sitekey="{{ site_key }}" data-theme="light"></div>
+  {% else %}<p class="error">The check is switched off right now. Please come back later.</p>{% endif %}
+  <button type="submit"{% if not site_key %} disabled{% endif %}>Find my business</button>
+</form>
+<p class="muted">Next you pick your listing from Google, then the check runs.</p>
+{% endblock %}

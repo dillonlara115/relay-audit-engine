@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Pick your listing{% endblock %}
+{% block body %}
+<h1>Which one is you?</h1>
+<p class="lede">These are the roofing companies Google shows for your search.</p>
+{% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+<ul class="pick">
+{% for m in matches %}
+  <li>
+    <div class="who"><strong>{{ m.name }}</strong><br>
+      <span class="muted">{{ m.address }}{% if m.reviews %} &middot; {{ m.reviews }} Google reviews{% endif %}{% if m.website %} &middot; {{ m.website }}{% endif %}</span></div>
+    <form method="post" action="/check/{{ rid }}/run"><input type="hidden" name="place_id" value="{{ m.place_id }}"><button type="submit">Check this one</button></form>
+  </li>
+{% endfor %}
+</ul>
+<p class="muted">Not here? <a href="/check">Search again</a> with the name exactly as it appears on Google.</p>
+{% endblock %}

@@ -547,6 +547,14 @@ async def _reach_map(prospect_id: str, audit_id: str, center: tuple[float, float
     return {"zoom": zoom, "error": ""}
 
 
+async def run_self_serve_job(job_id: str, params: Mapping[str, Any]) -> dict[str, Any]:
+    """A visitor's free check: audit (or reuse), then their one email."""
+    from app.public import selfserve
+
+    return await selfserve.run(str(params.get("request_id") or ""),
+                               log=lambda line: jobs.log(job_id, line))
+
+
 RUNNERS = {
     jobs.KIND_REACH: run_reach_job,
     jobs.KIND_TECHNICAL: run_technical_job,
@@ -554,6 +562,7 @@ RUNNERS = {
     jobs.KIND_SWEEP: run_sweep_job,
     jobs.KIND_DISPATCH: run_dispatch_job,
     jobs.KIND_AUDIT: run_audit_job,
+    jobs.KIND_SELF_SERVE: run_self_serve_job,
     jobs.KIND_DRAFT: run_draft_job,
 }
 

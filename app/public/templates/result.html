@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Website check for {{ prospect.business_name }}{% endblock %}
+{% block body %}
+<h1>{{ prospect.business_name }}</h1>
+<p class="muted">{{ prospect.city }}{% if prospect.state %}, {{ prospect.state }}{% endif %}</p>
+{% if emailed %}<div class="ok">We emailed this link to {{ email }}.</div>{% endif %}
+{% if no_site %}
+<p class="lede">Your Google listing has no website on it, so a homeowner who finds you has nowhere to look before they decide to call. What we could check is below.</p>
+{% elif content.fixes %}
+<p class="lede">We found {{ content.fixes }} thing{{ "s" if content.fixes != 1 else "" }} a homeowner runs into that could be costing you calls, and what is already working.</p>
+{% else %}
+<p class="lede">We did not find anything holding you back on what we checked. What is working is below.</p>
+{% endif %}
+
+{% for s in content.sections %}
+<h2>{{ s.title }}</h2>
+<p class="muted">{{ s.lede }}</p>
+{% if s.fixes %}<h3>Worth fixing</h3>{% for line in s.fixes %}<div class="fix">{{ line }}</div>{% endfor %}{% endif %}
+{% if s.wins %}<h3>Already working</h3>{% for line in s.wins %}<div class="win">{{ line }}</div>{% endfor %}{% endif %}
+{% if s.limit %}<p class="limit">{{ s.limit }}</p>{% endif %}
+{% else %}
+<p>We could not read enough of your site to list anything. That is often a sign homeowners have trouble too.</p>
+{% endfor %}
+
+<div class="ask">
+  <h2 style="margin-top:0">Want to know which of these matters most?</h2>
+  <p>A person at Relay will go through your results and tell you which fix would bring in the most jobs, in about fifteen minutes.</p>
+  {% if contact_url %}<p><a href="{{ contact_url }}">Talk to us about your results</a></p>{% endif %}
+</div>
+<p class="muted keep" style="margin-top:18px">Keep this link: <a href="{{ link }}">{{ link }}</a></p>
+{% endblock %}

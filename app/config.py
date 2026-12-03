@@ -125,6 +125,26 @@ class Config:
     # domain is actually pointed here.
     public_report_host: str = field(default_factory=lambda: _str("PUBLIC_REPORT_HOST"))
 
+    # The free self-serve check (app/public). Its own hostname, where "/" is
+    # the form and nothing of the console exists. Turnstile keys come from the
+    # Cloudflare dashboard; with no secret the form refuses every request, so
+    # a misconfigured deploy costs nothing. Resend sends the one email a
+    # requester asks for; with no key the link is shown on screen only.
+    self_serve_host: str = field(default_factory=lambda: _str("SELF_SERVE_HOST"))
+    turnstile_site_key: str = field(default_factory=lambda: _str("TURNSTILE_SITE_KEY"))
+    turnstile_secret: str = field(default_factory=lambda: _str("TURNSTILE_SECRET"))
+    resend_api_key: str = field(default_factory=lambda: _str("RESEND_API_KEY"))
+    self_serve_from: str = field(default_factory=lambda: _str(
+        "SELF_SERVE_FROM", "Relay for Roofers <audit@relayforroofers.com>"))
+    # New audits a day across everyone, and per visitor (hashed IP). A business
+    # audited in the last reuse window is answered from that audit, free.
+    self_serve_daily_cap: int = field(default_factory=lambda: _int("SELF_SERVE_DAILY_CAP", 25))
+    self_serve_ip_cap: int = field(default_factory=lambda: _int("SELF_SERVE_IP_CAP", 3))
+    self_serve_reuse_days: int = field(default_factory=lambda: _int("SELF_SERVE_REUSE_DAYS", 14))
+    # Where the checklist's "talk to us" points. Blank falls back to a mailto
+    # on OUTREACH_MAILBOX.
+    self_serve_contact_url: str = field(default_factory=lambda: _str("SELF_SERVE_CONTACT_URL"))
+
     # Where `python -m app.cli smoke` points when no --url is given.
     smoke_base_url: str = field(default_factory=lambda: _str("SMOKE_BASE_URL"))
 
@@ -224,6 +244,10 @@ _ENV_NAME = {
     "gmail_client_secrets": "GMAIL_CLIENT_SECRETS",
     "gmail_token_path": "GMAIL_TOKEN_PATH",
     "public_report_host": "PUBLIC_REPORT_HOST",
+    "self_serve_host": "SELF_SERVE_HOST",
+    "turnstile_site_key": "TURNSTILE_SITE_KEY",
+    "turnstile_secret": "TURNSTILE_SECRET",
+    "resend_api_key": "RESEND_API_KEY",
     "smoke_base_url": "SMOKE_BASE_URL",
     "outreach_signature": "OUTREACH_SIGNATURE",
     "outreach_mailbox": "OUTREACH_MAILBOX",

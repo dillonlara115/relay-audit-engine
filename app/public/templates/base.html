@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+{% if refresh %}<meta http-equiv="refresh" content="6">{% endif %}
+<title>{% block title %}Free website check for roofers{% endblock %} | Relay for Roofers</title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=PT+Sans:wght@400;700&family=Work+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root { --asphalt: #16120E; --chalk: #ECE6DC; --orange: #F25C1F; --ink2: #5d564d; --line: #d9d1c4; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: var(--chalk); color: var(--asphalt); font-family: 'Work Sans', sans-serif; font-size: 16px; line-height: 1.55; }
+  main { max-width: 680px; margin: 0 auto; padding: 28px 20px 64px; }
+  h1, h2, h3, .brand, button, .btn { font-family: 'PT Sans', sans-serif; }
+  .brand { color: var(--orange); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: .95rem; text-decoration: none; }
+  h1 { font-size: 2.1rem; line-height: 1.1; margin: 14px 0 10px; }
+  h2 { font-size: 1.35rem; margin: 34px 0 6px; }
+  h3 { font-size: 1.05rem; margin: 14px 0 6px; }
+  p { margin: 0 0 14px; }
+  .lede { font-size: 1.1rem; }
+  .muted { color: var(--ink2); }
+  .card { background: #fff; border-radius: 8px; padding: 20px; margin: 18px 0; }
+  label { display: block; font-weight: 600; margin: 14px 0 4px; }
+  input[type=text], input[type=email] { width: 100%; font: inherit; font-size: 16px; padding: 12px 14px; border: 2px solid var(--line); border-radius: 6px; background: #fff; color: var(--asphalt); }
+  input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
+  .hint { font-size: .9rem; color: var(--ink2); margin-top: 4px; }
+  button, .btn { display: inline-block; font-size: 1.1rem; font-weight: 700; padding: 12px 22px; border-radius: 6px; border: 0; background: var(--orange); color: #fff; cursor: pointer; text-decoration: none; }
+  button.quiet { background: var(--asphalt); }
+  .cf-turnstile { margin: 18px 0 4px; min-height: 65px; }
+  .error { background: #fbe3da; border-left: 5px solid #c0341d; border-radius: 6px; padding: 12px 14px; margin: 14px 0; }
+  .ok { background: #e2efe6; border-left: 5px solid #1f7a43; border-radius: 6px; padding: 12px 14px; margin: 14px 0; }
+  .pick { list-style: none; }
+  .pick li { background: #fff; border-radius: 8px; padding: 14px 16px; margin: 0 0 10px; display: flex; gap: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .pick .who { flex: 1 1 260px; }
+  .pick strong { font-family: 'PT Sans', sans-serif; font-size: 1.1rem; }
+  .fix { background: #fff; border-left: 6px solid var(--orange); border-radius: 6px; padding: 14px 16px; margin: 0 0 10px; }
+  .win { background: #fff; border-left: 6px solid #1f7a43; border-radius: 6px; padding: 12px 16px; margin: 0 0 8px; font-size: .97rem; }
+  .limit { font-size: .92rem; color: var(--ink2); margin-top: 6px; }
+  .ask { background: var(--asphalt); color: var(--chalk); border-radius: 8px; padding: 22px 20px; margin-top: 34px; }
+  .ask a { color: var(--orange); font-weight: 700; }
+  .spinner { width: 44px; height: 44px; border-radius: 50%; border: 5px solid var(--line); border-top-color: var(--orange); animation: spin 1s linear infinite; margin: 10px 0 18px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+  a { color: var(--orange); }
+  .keep { overflow-wrap: anywhere; }
+  footer { margin-top: 40px; font-size: .85rem; color: var(--ink2); }
+</style>
+{% block head %}{% endblock %}
+</head>
+<body>
+<main>
+  <a class="brand" href="/check">Relay for Roofers</a>
+  {% block body %}{% endblock %}
+  <footer>Relay for Roofers helps residential roofers turn searches into booked jobs. This check reads public pages only and never fills in or sends anything on your site.</footer>
+</main>
+</body>
+</html>

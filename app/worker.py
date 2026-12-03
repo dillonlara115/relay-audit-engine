@@ -51,6 +51,10 @@ from app.console.routes import router as console_router  # noqa: E402
 
 app.include_router(console_router)
 
+from app.public.routes import router as public_router  # noqa: E402
+
+app.include_router(public_router)
+
 
 # Everything on this service needs a console session except these. The list is
 # short, explicit, and deliberately deny-by-default: a route added next week is
@@ -71,6 +75,7 @@ OPEN_PREFIXES = (
     "/static/",     # the logo an email's HTML part points at; a fixed whitelist of files
     "/quo/",        # signed by Quo; verified on the raw body before anything is read
     "/favicon.ico", # browsers ask for it unprompted, on the login page too
+    "/check/",      # the free self-serve check: Turnstile and daily caps guard the cost
 )
 
 
@@ -91,7 +96,8 @@ REPORT_SLUG = re.compile(r"^/[A-Za-z0-9_-]{16}$")
 
 
 def is_open_path(path: str) -> bool:
-    return path.startswith(OPEN_PREFIXES) or bool(REPORT_SLUG.match(path))
+    return (path.startswith(OPEN_PREFIXES) or path == "/check"   # the self-serve form itself
+            or bool(REPORT_SLUG.match(path)))
 
 
 def public_hosts() -> frozenset[str]:
@@ -102,9 +108,17 @@ def public_hosts() -> frozenset[str]:
     has to be escaped at the shell with its ^delimiter^ syntax every single
     deploy. Accepting spaces means the obvious thing works instead.
     """
-    raw = get_config().public_report_host
+    cfg = get_config()
+    raw = f"{cfg.public_report_host} {cfg.self_serve_host}"
     return frozenset(part.strip().lower().split(":")[0]
                      for part in re.split(r"[,;\s]+", raw) if part.strip())
+
+
+def on_self_serve_host(request: Request) -> bool:
+    """Whether this request is for the free check's own hostname, where the
+    bare domain is the form."""
+    host = get_config().self_serve_host.strip().lower().split(":")[0]
+    return bool(host) and request_host(request) == host
 
 
 def request_host(request: Request) -> str:
@@ -144,7 +158,8 @@ async def console_gate(request: Request, call_next):
     belongs in a search index: the operator side is a private tool, and a
     report names one contractor's problems and is his to share or not.
     """
-    if not is_open_path(request.url.path):
+    path = request.url.path
+    if not (is_open_path(path) or (path == "/" and on_self_serve_host(request))):
         # On the contractor-facing hostname the console does not exist. A 401
         # is a locked door, and a locked door tells whoever trimmed the URL
         # that there is a room behind it.
@@ -189,13 +204,17 @@ def _defs() -> list:
 
 
 @app.get("/", include_in_schema=False)
-def root() -> Response:
+def root(request: Request) -> Response:
     """The bare hostname, for somebody who is signed in.
 
     Gated like everything else, so a logged out visitor sees the password form
     here and a contractor who trimmed his report URL finds nothing. Whoever
     gets past that typed the domain without a path and wants the console.
     """
+    if on_self_serve_host(request):
+        from app.public.routes import start_page
+
+        return start_page(request)
     return RedirectResponse("/console", status_code=303)
 
 

@@ -1040,3 +1040,69 @@ def prospects_by_id(ids: Iterable[str]) -> dict[str, dict[str, Any]]:
             if snap.exists:
                 out[snap.id] = snap.to_dict() or {}
     return out
+
+
+# ── Self-serve checks ─────────────────────────────────────────────────────────
+# self_serve/{request_id}: one visitor's run of the free check, from the
+# search they typed to the audit it produced. The id is the capability: it is
+# 24 random characters and the only key to the page.
+
+SELF_SERVE = "self_serve"
+SELF_SERVE_COUNTS = "self_serve_counts"   # self_serve_counts/{YYYY-MM-DD}
+
+
+def create_self_serve(request_id: str, fields: Mapping[str, Any]) -> None:
+    get_client().collection(SELF_SERVE).document(request_id).set(
+        {**_plain(dict(fields)), "created_at": utcnow(), "updated_at": utcnow()})
+
+
+def get_self_serve(request_id: str) -> dict[str, Any] | None:
+    snap = get_client().collection(SELF_SERVE).document(request_id).get()
+    return {"request_id": snap.id, **(snap.to_dict() or {})} if snap.exists else None
+
+
+def update_self_serve(request_id: str, fields: Mapping[str, Any]) -> None:
+    get_client().collection(SELF_SERVE).document(request_id).set(
+        {**_plain(dict(fields)), "updated_at": utcnow()}, merge=True)
+
+
+def claim_self_serve(request_id: str, *, place_id: str) -> bool:
+    """Move a request from picking to queued, once. A second press of the
+    button, or a replayed form, finds it already claimed and runs nothing."""
+    client = get_client()
+    ref = client.collection(SELF_SERVE).document(request_id)
+
+    @firestore.transactional
+    def claim(tx: Any) -> bool:
+        snap = ref.get(transaction=tx)
+        if not snap.exists or (snap.to_dict() or {}).get("status") != "picking":
+            return False
+        tx.update(ref, {"status": "queued", "place_id": place_id, "updated_at": utcnow()})
+        return True
+
+    return claim(client.transaction())
+
+
+def take_self_serve_slot(day: str, ip_hash: str, *, kind: str, total_cap: int,
+                         per_ip_cap: int) -> str | None:
+    """Count one `kind` ("audit" or "search") against today's caps, or say
+    which cap is full. In a transaction, so two visitors cannot both take
+    the last slot."""
+    client = get_client()
+    ref = client.collection(SELF_SERVE_COUNTS).document(day)
+
+    @firestore.transactional
+    def take(tx: Any) -> str | None:
+        snap = ref.get(transaction=tx)
+        row = snap.to_dict() if snap.exists else {}
+        total = int((row or {}).get(f"{kind}_total") or 0)
+        mine = int(((row or {}).get(f"{kind}_by_ip") or {}).get(ip_hash) or 0)
+        if total >= total_cap:
+            return "total"
+        if mine >= per_ip_cap:
+            return "visitor"
+        tx.set(ref, {f"{kind}_total": total + 1, f"{kind}_by_ip": {ip_hash: mine + 1},
+                     "updated_at": utcnow()}, merge=True)
+        return None
+
+    return take(client.transaction())

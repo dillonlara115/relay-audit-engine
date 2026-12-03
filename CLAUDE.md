@@ -89,6 +89,11 @@ touches Firestore or Vertex.
    has read that message and pressed Send on it. Nothing sends on a schedule, in bulk, or from a job, and nothing
    sends without a click for that one email. (Amended Sep 17, 2026; it read
    "drafts only" before the console could send.)
+   One exception (amended Dec 3, 2026): the free self-serve check
+   (`app/public`) emails a requester their own checklist link, once, to the
+   address they typed into the form, from `app/tools/mailer.py`. That module
+   sends nothing else and has one caller; `tests/test_public.py` pins both.
+   It is not outreach and never becomes outreach.
 5. **No invented numbers.** Unknown means the field is absent. Not zero, not an
    estimate.
 6. **Crawl politely.** 2 req/sec per host, 25 pages max, honest user agent.

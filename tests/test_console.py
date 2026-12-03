@@ -1123,6 +1123,7 @@ def test_the_open_list_is_the_whole_public_surface(client):
     assert set(OPEN_PREFIXES) == {
         "/r/", "/console/login", "/health", "/healthz",
         "/robots.txt", "/pubsub/", "/tick", "/static/", "/quo/", "/favicon.ico",
+        "/check/",   # the free self-serve check (app/public), Dec 3, 2026
     }
 
 
