@@ -149,14 +149,55 @@ def save_lead(record: Any, *, email: str, request_id: str) -> None:
 
 # ── The checklist ─────────────────────────────────────────────────────────────
 
-SECTIONS: tuple[tuple[str, str, str], ...] = (
-    ("found", "Getting found", "Whether a homeowner searching for a roofer near them comes across you."),
-    ("chosen", "Looking like the one to call", "What they see when they land on your site, on a phone."),
-    ("booked", "Turning a visit into a booked job", "How easily they can reach you or book once they decide."),
+SECTIONS: tuple[tuple[str, str, str, str], ...] = (
+    ("found", "Getting found", "Found", "Whether a homeowner searching for a roofer near them comes across you."),
+    ("chosen", "Looking like the one to call", "Your site", "What they see when they land on your site, on a phone."),
+    ("booked", "Turning a visit into a booked job", "Booking", "How easily they can reach you or book once they decide."),
 )
 BOOKED_LIMIT = ("We can see whether these tools are on your site. We cannot see how fast "
                 "your team answers, so a quick office may already cover what is listed here.")
-MAX_FIXES, MAX_WINS = 6, 3
+TOP_FIXES = 3
+GOOD_LOAD_SECONDS = 2.5     # Google's own line for a good main-content load time
+
+# Per check: an icon, and a few words for a failure and for a pass. Written
+# here, in the owner's words, never by a model. A check not listed shows its
+# sentence alone.
+HEADLINES: dict[str, tuple[str, str, str]] = {
+    "F2": ("tag", "Listed under the wrong trade", "Listed as a roofer"),
+    "F3": ("star", "Fewer reviews than rivals", "Plenty of reviews"),
+    "F4": ("star", "Star rating holds you back", "Strong star rating"),
+    "F5": ("star", "No recent reviews", "Fresh reviews"),
+    "F7": ("phone", "Phone numbers do not match", "Phone matches Google"),
+    "F8": ("pin", "Not in the map results", "Shows up on the map"),
+    "F9": ("search", "Not on page one", "On page one of Google"),
+    "F10": ("pin", "Nearby towns not covered", "Nearby towns covered"),
+    "F11": ("page", "Site looks untouched", "Site recently updated"),
+    "F12": ("search", "No ads on key searches", "Advertising on key searches"),
+    "F14": ("star", "Reviews hidden from Google", "Reviews visible to Google"),
+    "F15": ("page", "Google cannot read your details", "Business details readable"),
+    "C1": ("alert", "Site does not load", "Site loads"),
+    "C2": ("phone", "Hard to use on phones", "Works on a phone"),
+    "C3": ("bolt", "Slow on a phone", "Quick on a phone"),
+    "C4": ("clock", "Slow to show anything", "Shows up fast"),
+    "C5": ("phone", "Phone number buried", "Phone number up front"),
+    "C6": ("phone", "No tap-to-call", "Tap-to-call works"),
+    "C7": ("page", "No clear next step", "Clear next step"),
+    "C8": ("page", "Long contact form", "Short contact form"),
+    "C10": ("star", "No reviews on your site", "Reviews on your site"),
+    "C11": ("shield", "License not shown", "License shown"),
+    "C12": ("shield", "No manufacturer credential", "Manufacturer credential shown"),
+    "C13": ("shield", "No warranty spelled out", "Warranty spelled out"),
+    "C14": ("tag", "No financing mentioned", "Financing offered"),
+    "C15": ("shield", "No help with storm claims", "Storm claim help"),
+    "C16": ("clock", "Site looks dated", "Site looks current"),
+    "C17": ("shield", "First look lacks trust", "Looks trustworthy"),
+    "B1": ("calendar", "Cannot book online", "Online booking"),
+    "B2": ("page", "Contact form has problems", "Contact form works"),
+    "B3": ("chat", "No way to text you", "Texting offered"),
+    "B4": ("chat", "No live chat", "Live chat available"),
+    "B5": ("clock", "No reply time promised", "Reply time promised"),
+    "B7": ("clock", "No after-hours coverage", "After-hours covered"),
+}
 
 
 def _clean(note: Any) -> str:
@@ -175,27 +216,86 @@ def _clean(note: Any) -> str:
     return text if text[-1] in ".!?" else text + "."
 
 
-def checklist(checks: Sequence[Mapping[str, Any]], definitions: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-    """The page's content: per section, what is worth fixing and what already
-    works, biggest first. Only checks that ran; nothing is inferred."""
-    sections, fixes_total = [], 0
-    for key, title, lede in SECTIONS:
-        rows = []
-        for c in checks:
-            d = definitions.get(str(c.get("code"))) or {}
-            if d.get("section") != key or c.get("status") not in ("pass", "fail"):
-                continue
-            line = _clean(c.get("note"))
-            if line:
-                rows.append((c["status"], -int(d.get("points") or 0), int(d.get("sort_order") or 0), line))
-        rows.sort()
-        fixes = [r[3] for r in rows if r[0] == "fail"][:MAX_FIXES]
-        wins = [r[3] for r in rows if r[0] == "pass"][:MAX_WINS]
-        fixes_total += len(fixes)
-        if fixes or wins:
-            sections.append({"key": key, "title": title, "lede": lede, "fixes": fixes, "wins": wins,
+def _observed(checks: Sequence[Mapping[str, Any]], code: str) -> Mapping[str, Any] | None:
+    """What a check that ran recorded, or None when it did not run."""
+    c = next((c for c in checks if c.get("code") == code), None)
+    if not c or c.get("status") not in ("pass", "fail"):
+        return None
+    return c.get("observed") or {}
+
+
+def speed(checks: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """The load-time bar: how long their main content took on a phone, against
+    Google's 2.5 second line. Only when it was measured."""
+    seen = _observed(checks, "C4")
+    seconds = (seen or {}).get("lcp_seconds")
+    if not isinstance(seconds, (int, float)) or seconds <= 0:
+        return None
+    scale = max(seconds, GOOD_LOAD_SECONDS) * 1.15
+    kind = "good" if seconds <= GOOD_LOAD_SECONDS else "ok" if seconds <= 4 else "poor"
+    return {"seconds": round(seconds, 1), "good": GOOD_LOAD_SECONDS, "kind": kind,
+            "width": round(100 * seconds / scale), "mark": round(100 * GOOD_LOAD_SECONDS / scale)}
+
+
+def search(checks: Sequence[Mapping[str, Any]], city: str) -> dict[str, Any] | None:
+    """Where they came up on the two searches the audit ran. Only the slots a
+    search actually measured; other roofers are not named."""
+    from app.tools.serp import MAP_PACK_QUERY, ORGANIC_QUERY
+
+    m, o = _observed(checks, "F8"), _observed(checks, "F9")
+    if m is None and o is None or not city:
+        return None
+    out: dict[str, Any] = {}
+    if m is not None:
+        rank = m.get("map_pack_rank")
+        out["map"] = {"query": MAP_PACK_QUERY.format(city=city), "rank": rank,
+                      "slots": [i == rank for i in (1, 2, 3)], "in_top": isinstance(rank, int) and rank <= 3}
+    if o is not None:
+        rank = o.get("organic_rank")
+        out["web"] = {"query": ORGANIC_QUERY.format(city=city), "rank": rank,
+                      "page": (1 + (rank - 1) // 10) if isinstance(rank, int) else None}
+    return out
+
+
+def checklist(checks: Sequence[Mapping[str, Any]], definitions: Mapping[str, Mapping[str, Any]],
+              *, city: str = "") -> dict[str, Any]:
+    """The page's content. Only checks that ran; nothing is inferred.
+
+    journey  one tile per section: how many to fix, how many working
+    top      the biggest fixes, by the points the criteria give them
+    sections every item, for the folded "everything we checked"
+    """
+    items = []
+    for c in checks:
+        code = str(c.get("code"))
+        d = definitions.get(code) or {}
+        if d.get("section") not in ("found", "chosen", "booked") or c.get("status") not in ("pass", "fail"):
+            continue
+        line = _clean(c.get("note"))
+        if not line:
+            continue
+        icon, bad, good = HEADLINES.get(code, ("check", "", ""))
+        failed = c["status"] == "fail"
+        items.append({"code": code, "section": d["section"], "failed": failed, "line": line,
+                      "headline": bad if failed else good, "icon": icon if failed or icon != "alert" else "check",
+                      "points": int(d.get("points") or 0), "order": int(d.get("sort_order") or 0)})
+    items.sort(key=lambda i: (not i["failed"], -i["points"], i["order"]))
+    fixes = [i for i in items if i["failed"]]
+    journey, sections = [], []
+    for key, title, short, lede in SECTIONS:
+        mine = [i for i in items if i["section"] == key]
+        n_fix = sum(1 for i in mine if i["failed"])
+        n_win = len(mine) - n_fix
+        journey.append({"key": key, "title": short, "fixes": n_fix, "wins": n_win,
+                        "state": "none" if not mine else "fix" if n_fix else "ok"})
+        if mine:
+            sections.append({"key": key, "title": title, "lede": lede,
+                             "fixes": [i for i in mine if i["failed"]], "wins": [i for i in mine if not i["failed"]],
                              "limit": BOOKED_LIMIT if key == "booked" else ""})
-    return {"sections": sections, "fixes": fixes_total}
+    top = fixes[:TOP_FIXES]
+    return {"journey": journey, "top": top, "sections": sections, "fixes": len(fixes),
+            "wins": len(items) - len(fixes), "booked_in_top": any(i["section"] == "booked" for i in top),
+            "limit": BOOKED_LIMIT, "speed": speed(checks), "search": search(checks, city)}
 
 
 # ── The job ───────────────────────────────────────────────────────────────────

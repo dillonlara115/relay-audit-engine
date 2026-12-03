@@ -244,14 +244,62 @@ DEFS = {"B1": {"section": "booked", "points": 10}, "B3": {"section": "booked", "
 
 def test_the_checklist_keeps_only_what_a_contractor_may_read():
     c = selfserve.checklist(CHECKS, DEFS)
-    lines = [x for s in c["sections"] for x in s["fixes"] + s["wins"]]
+    lines = [i["line"] for sec in c["sections"] for i in sec["fixes"] + sec["wins"]]
     assert "Nobody can book a time without waiting for a call back." in lines
     assert "Only 4 Google reviews, fewer than nearby roofers." in lines, "the dash is replaced, not shipped"
     assert "The phone number (719) 555-0101 is visible without scrolling." in lines
     assert not any("widget" in x or "score" in x or "GA4" in x or "could not be run" in x for x in lines)
-    booked = next(s for s in c["sections"] if s["key"] == "booked")
+    booked = next(sec for sec in c["sections"] if sec["key"] == "booked")
     assert "cannot see how fast" in booked["limit"], "the honest limit on booked findings"
-    assert c["fixes"] == 2
+    assert (c["fixes"], c["wins"]) == (2, 1)
+
+
+def test_the_biggest_fixes_come_first_with_a_headline_and_icon():
+    c = selfserve.checklist(CHECKS, DEFS)
+    assert [(i["code"], i["headline"], i["icon"]) for i in c["top"]] == [
+        ("B1", "Cannot book online", "calendar"), ("F3", "Fewer reviews than rivals", "star")]
+    assert c["booked_in_top"]
+    win = next(i for sec in c["sections"] for i in sec["wins"])
+    assert (win["headline"], win["failed"]) == ("Phone number up front", False)
+
+
+def test_the_journey_counts_each_step():
+    c = selfserve.checklist(CHECKS, DEFS)
+    assert [(j["title"], j["fixes"], j["wins"], j["state"]) for j in c["journey"]] == [
+        ("Found", 1, 0, "fix"), ("Your site", 0, 1, "ok"), ("Booking", 1, 0, "fix")]
+
+
+def test_every_headline_obeys_the_copy_rules():
+    from app.agents.diagnostician import _MECHANISM_WORDS, _SCORE_WORDS
+    from app.copy_rules import contains_forbidden_dash
+    from app.report.data import forbidden_terms_in
+
+    for code, (icon, bad, good) in selfserve.HEADLINES.items():
+        for words in (bad, good):
+            assert not (_MECHANISM_WORDS.search(words) or _SCORE_WORDS.search(words)
+                        or forbidden_terms_in(words) or contains_forbidden_dash(words)), (code, words)
+            assert len(words.split()) <= 5, (code, words)
+
+
+def test_the_load_time_bar_only_draws_a_measured_number():
+    slow = [{"code": "C4", "status": "fail", "note": "x", "observed": {"lcp_seconds": 8.59}}]
+    sp = selfserve.speed(slow)
+    assert (sp["seconds"], sp["good"], sp["kind"]) == (8.6, 2.5, "poor") and sp["mark"] < sp["width"]
+    fast = selfserve.speed([{"code": "C4", "status": "pass", "observed": {"lcp_seconds": 1.8}}])
+    assert fast["kind"] == "good" and fast["width"] < fast["mark"]
+    assert selfserve.speed([{"code": "C4", "status": "skipped", "observed": {}}]) is None
+    assert selfserve.speed([]) is None
+
+
+def test_where_you_show_up_uses_only_the_ranks_the_searches_found():
+    checks = [{"code": "F8", "status": "pass", "observed": {"map_pack_rank": 2}},
+              {"code": "F9", "status": "fail", "observed": {"organic_rank": 14}}]
+    se = selfserve.search(checks, "Pueblo")
+    assert se["map"] == {"query": "roofer Pueblo", "rank": 2, "slots": [False, True, False], "in_top": True}
+    assert se["web"] == {"query": "roof replacement Pueblo", "rank": 14, "page": 2}
+    missing = selfserve.search([{"code": "F8", "status": "fail", "observed": {"map_pack_rank": None}}], "Pueblo")
+    assert missing["map"]["slots"] == [False, False, False] and "web" not in missing
+    assert selfserve.search([{"code": "F8", "status": "skipped"}], "Pueblo") is None
 
 
 def test_a_running_check_refreshes_itself(client, world):
@@ -272,6 +320,8 @@ def test_a_finished_check_shows_the_checklist_and_no_internal_words(client, worl
     monkeypatch.setattr(routes.store, "all_check_defs", lambda: [{"code": k, **v} for k, v in DEFS.items()])
     page = client.get(f"/check/{RID}").text
     assert "Nobody can book a time" in page and "We emailed this link to owner@greatdane.example" in page
+    assert '<ol class="journey"' in page and "<strong>Cannot book online</strong>" in page
+    assert '<details class="all">' in page and 'href="#i-calendar"' in page
     assert "refresh" not in page
     assert not contains_forbidden_dash(page) and forbidden_terms_in(page) == []
 

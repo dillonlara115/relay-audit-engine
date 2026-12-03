@@ -1,15 +1,33 @@
 {% extends "base.html" %}
 {% block title %}Website check for {{ prospect.business_name }}{% endblock %}
+{% macro item(i, quiet=false) -%}
+<div class="item {{ 'fix' if i.failed else 'win' }}{{ ' quiet' if quiet else '' }}">
+  <svg class="ic" aria-hidden="true"><use href="#i-{{ i.icon }}"></use></svg>
+  <div>{% if i.headline %}<strong>{{ i.headline }}</strong>{% endif %}<span>{{ i.line }}</span></div>
+</div>
+{%- endmacro %}
 {% block body %}
+{% include "_icons.html" %}
 <h1>{{ prospect.business_name }}</h1>
 <p class="muted">{{ prospect.city }}{% if prospect.state %}, {{ prospect.state }}{% endif %}</p>
 {% if emailed %}<div class="ok">We emailed this link to {{ email }}.</div>{% endif %}
+
+<ol class="journey" aria-label="At a glance">
+  {% for j in content.journey %}
+  <li class="{{ j.state }}">
+    <span class="step">{{ loop.index }}</span>
+    <strong>{{ j.title }}</strong>
+    <span>{% if j.state == "none" %}Not checked{% else %}{% if j.fixes %}{{ j.fixes }} to fix{% endif %}{% if j.fixes and j.wins %}, {% endif %}{% if j.wins %}{{ j.wins }} working{% endif %}{% endif %}</span>
+  </li>
+  {% endfor %}
+</ol>
+
 {% if no_site %}
 <p class="lede">Your Google listing has no website on it, so a homeowner who finds you has nowhere to look before they decide to call. What we could check is below.</p>
 {% elif content.fixes %}
-<p class="lede">We found {{ content.fixes }} thing{{ "s" if content.fixes != 1 else "" }} a homeowner runs into that could be costing you calls, and what is already working.</p>
+<p class="lede">We found {{ content.fixes }} thing{{ "s" if content.fixes != 1 else "" }} a homeowner runs into that could be costing you calls. The biggest are first.</p>
 {% else %}
-<p class="lede">We did not find anything holding you back on what we checked. What is working is below.</p>
+<p class="lede">We did not find anything holding you back on what we checked.</p>
 {% endif %}
 
 {% if shot %}
@@ -19,15 +37,63 @@
 </figure>
 {% endif %}
 
-{% for s in content.sections %}
-<h2>{{ s.title }}</h2>
-<p class="muted">{{ s.lede }}</p>
-{% if s.fixes %}<h3>Worth fixing</h3>{% for line in s.fixes %}<div class="fix">{{ line }}</div>{% endfor %}{% endif %}
-{% if s.wins %}<h3>Already working</h3>{% for line in s.wins %}<div class="win">{{ line }}</div>{% endfor %}{% endif %}
-{% if s.limit %}<p class="limit">{{ s.limit }}</p>{% endif %}
+{% if content.speed %}{% set sp = content.speed %}
+<div class="card speed">
+  <h3><svg class="ic" aria-hidden="true"><use href="#i-clock"></use></svg> How long a homeowner waits</h3>
+  <p>Your site took <strong>{{ sp.seconds }} seconds</strong> to show its main content on a phone. Google counts {{ sp.good }} seconds or less as good.</p>
+  <div class="track" role="img" aria-label="{{ sp.seconds }} seconds, against a {{ sp.good }} second guideline">
+    <div class="fill {{ sp.kind }}" style="width: {{ sp.width }}%"></div>
+    <div class="mark" style="left: {{ sp.mark }}%"><span>{{ sp.good }}s</span></div>
+  </div>
+</div>
+{% endif %}
+
+{% if content.top %}
+<h2>{{ "The biggest fixes" if content.top|length > 1 else "The fix" }}</h2>
+{% for i in content.top %}{{ item(i) }}{% endfor %}
+{% if content.booked_in_top %}<p class="limit">{{ content.limit }}</p>{% endif %}
+{% endif %}
+
+{% if content.search %}{% set se = content.search %}
+<h2>Where you show up</h2>
+<p class="muted">What a homeowner near you sees when they search.</p>
+{% if se.map %}
+<div class="serp">
+  <div class="q"><svg class="ic" aria-hidden="true"><use href="#i-search"></use></svg> {{ se.map.query }}</div>
+  <div class="label">Map results</div>
+  {% for mine in se.map.slots %}
+  <div class="slot{{ ' you' if mine else '' }}"><span class="n">{{ loop.index }}</span>{% if mine %}{{ prospect.business_name }}{% else %}Another roofer{% endif %}</div>
+  {% endfor %}
+  {% if not se.map.in_top %}<p class="below">{% if se.map.rank %}You come up at number {{ se.map.rank }} on the map, below the three most people look at.{% else %}You did not come up in the map results for this search.{% endif %}</p>{% endif %}
+</div>
+{% endif %}
+{% if se.web %}
+<div class="serp">
+  <div class="q"><svg class="ic" aria-hidden="true"><use href="#i-search"></use></svg> {{ se.web.query }}</div>
+  <div class="label">Websites</div>
+  {% if se.web.rank %}
+  <p class="where{{ ' good' if se.web.page == 1 else '' }}">Your website is <strong>number {{ se.web.rank }}</strong>, on page {{ "one" if se.web.page == 1 else "two" if se.web.page == 2 else se.web.page }}.</p>
+  {% else %}
+  <p class="where">Your website is not in the first twenty results.</p>
+  {% endif %}
+</div>
+{% endif %}
+{% endif %}
+
+{% if content.sections %}
+<details class="all">
+  <summary>See everything we checked <span class="muted">({{ content.fixes }} to fix, {{ content.wins }} working)</span></summary>
+  {% for s in content.sections %}
+  <h2>{{ s.title }}</h2>
+  <p class="muted">{{ s.lede }}</p>
+  {% for i in s.fixes %}{{ item(i, quiet=true) }}{% endfor %}
+  {% for i in s.wins %}{{ item(i, quiet=true) }}{% endfor %}
+  {% if s.limit %}<p class="limit">{{ s.limit }}</p>{% endif %}
+  {% endfor %}
+</details>
 {% else %}
 <p>We could not read enough of your site to list anything. That is often a sign homeowners have trouble too.</p>
-{% endfor %}
+{% endif %}
 
 <div class="ask">
   <h2 style="margin-top:0">Want to know which of these matters most?</h2>

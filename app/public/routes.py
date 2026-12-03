@@ -123,7 +123,8 @@ async def check_status(request_id: str, request: Request) -> Response:
             prospect = store.get_prospect(str(req.get("place_id") or "")) or {}
             checks = store.audit_checks(str(req["audit_id"]))
             defs = {d["code"]: d for d in store.all_check_defs()}
-            return prospect, selfserve.checklist(checks, defs), _screenshot(str(req["audit_id"]))
+            return (prospect, selfserve.checklist(checks, defs, city=str(prospect.get("city") or "")),
+                    _screenshot(str(req["audit_id"])))
         prospect, content, shot = await asyncio.to_thread(load)
         return _page("result.html", rid=request_id, prospect=prospect, content=content,
                      emailed=bool(req.get("emailed_at")), email=req.get("email") or "",
