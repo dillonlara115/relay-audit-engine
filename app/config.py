@@ -135,7 +135,7 @@ class Config:
     turnstile_secret: str = field(default_factory=lambda: _str("TURNSTILE_SECRET"))
     resend_api_key: str = field(default_factory=lambda: _str("RESEND_API_KEY"))
     self_serve_from: str = field(default_factory=lambda: _str(
-        "SELF_SERVE_FROM", "Relay for Roofers <audit@relayforroofers.com>"))
+        "SELF_SERVE_FROM", "Relay for Roofers <audit@mail.relayforroofers.com>"))
     # New audits a day across everyone, and per visitor (hashed IP). A business
     # audited in the last reuse window is answered from that audit, free.
     self_serve_daily_cap: int = field(default_factory=lambda: _int("SELF_SERVE_DAILY_CAP", 25))
