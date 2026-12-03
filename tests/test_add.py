@@ -58,6 +58,18 @@ def test_a_sweep_and_a_single_add_write_the_same_prospect_fields():
     assert fields["city"] == "Colorado Springs" and fields["latest_batch_id"] == "manual"
 
 
+def test_the_google_number_is_kept_in_dialable_form_or_left_out():
+    """A call or text in Quo finds its prospect by this number. An unreadable
+    number is None, which the upsert drops instead of storing."""
+    import dataclasses
+
+    record = places.flatten_place(_place("p1", "Great Dane Roofing"))
+    with_phone = dataclasses.replace(record, gbp_phone="(719) 555-0100")
+    assert places.prospect_fields(with_phone, market_id="m", batch_id="b")["phone_e164"] == "+17195550100"
+    assert places.prospect_fields(dataclasses.replace(record, gbp_phone=None),
+                                  market_id="m", batch_id="b")["phone_e164"] is None
+
+
 # ── The pages ─────────────────────────────────────────────────────────────────
 
 

@@ -145,6 +145,40 @@ def test_finished_statuses_have_no_next_step():
         assert r["next"] == "" and not r["attention"]
 
 
+def test_a_callback_with_a_day_waits_until_that_day():
+    later = one(deals={"p1": {"status": "callback", "callback_on": "2026-10-14"}})
+    assert (later["next"], later["attention"], later["callback_label"]) == ("Call back Oct 14", False, "Oct 14")
+    due = one(deals={"p1": {"status": "callback", "callback_on": "2026-10-09"}})
+    assert (due["next"], due["attention"], due["callback_due"]) == ("Call back today", True, True)
+    assert one(deals={"p1": {"status": "new", "callback_on": "2026-10-01"}})["callback_on"] == "", "only a callback has a day"
+
+
+def test_an_answered_call_after_the_status_moved_asks_for_its_outcome():
+    call = ("p1", {"channel": "call", "sent_at": NOW - DAY, "answered": True, "duration": 240})
+    r = one(touches=[call], deals={"p1": {"status": "no_answer", "status_at": NOW - 2 * DAY}})
+    assert (r["next"], r["attention"], r["needs_outcome"]) == ("Log the call outcome", True, True)
+    settled = one(touches=[call], deals={"p1": {"status": "callback", "status_at": NOW, "callback_on": "2026-10-20"}})
+    assert not settled["needs_outcome"], "the outcome was recorded after the call"
+    assert not one(touches=[call], deals={"p1": {"status": "won"}})["needs_outcome"]
+
+
+def test_callbacks_due_sort_above_unrecorded_calls_above_everything_else():
+    call = ("p2", {"channel": "call", "sent_at": NOW, "answered": True})
+    rows = build(audits=[pub(), pub("p2", "b2"), pub("p3", "c3")], touches=[call],
+                 deals={"p3": {"status": "callback"}},
+                 more={"p2": {"business_name": "B", "gate_result": "pass", "lead_lists": ["r"]},
+                       "p3": {"business_name": "C", "gate_result": "pass", "lead_lists": ["r"]}})
+    assert [r["name"] for r in rows] == ["C", "B", "Patriot Roofing"]
+    c = leads.counts(rows)
+    assert (c["callbacks_due"], c["needs_outcome"], c["ready"]) == (1, 1, 2)
+
+
+def test_the_latest_note_and_the_dialable_number_ride_on_the_row():
+    r = one(deals={"p1": {"notes": [{"text": "old", "at": NOW - DAY}, {"text": "Wants a quote in January", "at": NOW}]}},
+            prospect={"phone_e164": "+17195550100"})
+    assert r["note"] == "Wants a quote in January" and r["tel"] == "+17195550100"
+
+
 def test_pain_comes_from_the_audit_and_a_person_can_override_it():
     r = one()
     assert (r["pain"], r["pain_label"], r["pain_overridden"], r["pain_choice"]) == ("phone", "Phone", False, "auto")

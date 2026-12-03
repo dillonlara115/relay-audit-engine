@@ -75,6 +75,17 @@ _CHANNEL_WORD = {"email": "Email", "sms": "Text", "call": "Call"}
 _CHANNEL_ICON = {"email": "mail", "sms": "message", "call": "phone"}
 _EPOCH = datetime.min.replace(tzinfo=timezone.utc)
 
+# Callback days are the operators' days, not UTC's: a callback set for the
+# 5th is due on the morning of the 5th on the Front Range.
+try:
+    from zoneinfo import ZoneInfo
+    LOCAL_TZ: Any = ZoneInfo("America/Denver")
+except Exception:  # noqa: BLE001 - no tz database on this machine; UTC is close enough
+    LOCAL_TZ = timezone.utc
+
+# How hard a row pulls at the top of a list. Lower sorts first.
+URGENT_CALLBACK, URGENT_OUTCOME, URGENT_OTHER, NOT_URGENT = 0, 1, 2, 3
+
 
 def _when(value: Any) -> datetime | None:
     if not isinstance(value, datetime):
@@ -85,6 +96,16 @@ def _when(value: Any) -> datetime | None:
 def _stamp(value: Any) -> str:
     when = _when(value)
     return when.strftime("%b %d") if when else ""
+
+
+def _day(value: Any) -> Any:
+    """A stored YYYY-MM-DD as a date, or None."""
+    from datetime import date
+
+    try:
+        return date.fromisoformat(str(value or "")[:10])
+    except ValueError:
+        return None
 
 
 def market_label(market_id: str) -> str:
@@ -183,15 +204,30 @@ def _row(pid: str, prospect: Mapping[str, Any], sequence: Mapping[str, Any] | No
     email_key, email_detail = _email_stage(prospect, seq, outgoing, last_reply)
     email = EMAIL_STAGES[email_key]
 
+    # A call they picked up, placed after the status last moved, is a
+    # conversation nobody has recorded the result of yet.
+    status_at = _when(deal.get("status_at")) or _when(deal.get("updated_at")) or _EPOCH
+    picked_up = [t for t in outgoing if t.get("channel") == "call" and t.get("answered")
+                 and (_when(t.get("sent_at")) or _EPOCH) > status_at]
+    needs_outcome = bool(picked_up) and status.key not in FINISHED
+
+    callback_on = _day(deal.get("callback_on")) if status.key == "callback" else None
+    today = now.astimezone(LOCAL_TZ).date()
+    callback_due = status.key == "callback" and (callback_on is None or callback_on <= today)
+
     # ── next step: the one thing to do, if anything ──────────────────────
-    nxt, attention = "", False
+    nxt, attention, urgency = "", False, NOT_URGENT
     published = bool(audit and audit.get("report_slug"))
     if status.key in FINISHED:
         nxt = ""
+    elif needs_outcome:
+        nxt, attention, urgency = "Log the call outcome", True, URGENT_OUTCOME
     elif status.key in ("call_booked", "proposal_sent"):
         nxt = "Follow up by hand"
+    elif status.key == "callback" and callback_due:
+        nxt, attention, urgency = ("Call back today" if callback_on else "Call them back"), True, URGENT_CALLBACK
     elif status.key == "callback":
-        nxt, attention = "Call them back", True
+        nxt = f"Call back {callback_on.strftime('%b %d')}"
     elif seq and seq.status == outreach.WAITING:
         nxt, attention = f"Needs you: {outreach.park_reason(seq)}", True
     elif email_key == "replied":
@@ -208,6 +244,8 @@ def _row(pid: str, prospect: Mapping[str, Any], sequence: Mapping[str, Any] | No
         nxt = "Ready to call"
     elif email_key == "not_contacted":
         nxt = "Not audited yet"
+    if attention and urgency == NOT_URGENT:
+        urgency = URGENT_OTHER
 
     channel = str((last_touch or {}).get("channel") or "email")
     last = None
@@ -240,6 +278,9 @@ def _row(pid: str, prospect: Mapping[str, Any], sequence: Mapping[str, Any] | No
         "city": str(prospect.get("city") or ""),
         "market_id": market_id, "market": market_label(market_id) if market_id else "",
         "phone": str(prospect.get("gbp_phone") or ""),
+        # What a tel: link dials. The +1 form when we have it.
+        "tel": str(prospect.get("phone_e164") or prospect.get("gbp_phone") or ""),
+        "maps_uri": str(prospect.get("maps_uri") or ""),
         "website": str(prospect.get("website_url") or ""),
         "segment": segment,
         "scores": scores,
@@ -253,18 +294,32 @@ def _row(pid: str, prospect: Mapping[str, Any], sequence: Mapping[str, Any] | No
         "lead_lists": [str(b) for b in prospect.get("lead_lists") or []],
         "status": status.key, "status_label": status.label, "status_pill": status.pill,
         "owner": str(deal.get("owner") or ""),
+        "callback_on": callback_on.isoformat() if callback_on else "",
+        "callback_label": callback_on.strftime("%b %d") if callback_on else "",
+        "callback_due": callback_due, "needs_outcome": needs_outcome,
+        # New, audited, and nothing in the way: the pool to call from.
+        "ready": status.key == "new" and audit is not None and not prospect.get("suppressed"),
+        "note": _latest_note(deal),
         "pain": pain or "", "pain_label": painpoint.SHORT.get(pain or "", ""),
         "pain_overridden": overridden, "pain_choice": pain if overridden else "auto",
         "email": email.key, "email_label": email.label, "email_pill": email.pill,
         "email_detail": email_detail,
-        "next": nxt, "attention": attention, "last": last, "reply": reply,
+        "next": nxt, "attention": attention, "urgency": urgency, "last": last, "reply": reply,
         "emails_sent": seq.touch_count if seq else 0,
         "sort_last": (last or {}).get("when") or _EPOCH,
     }
 
 
+def _latest_note(deal: Mapping[str, Any]) -> str:
+    notes = [n for n in deal.get("notes") or [] if isinstance(n, Mapping) and n.get("text")]
+    if not notes:
+        return ""
+    return str(max(notes, key=lambda n: _when(n.get("at")) or _EPOCH)["text"])
+
+
 def _order(row: Mapping[str, Any]) -> tuple:
-    """Needing action first; then the pipeline, furthest along first, with
+    """Callbacks due first, then calls with no outcome recorded, then anything
+    else needing action; then the pipeline, furthest along first, with
     finished leads last; then the ranker's order, best call first: segment
     priority, the leakiest Booked, the most Found."""
     keys = [s.key for s in STATUSES]
@@ -272,7 +327,7 @@ def _order(row: Mapping[str, Any]) -> tuple:
     scores = row.get("scores") or {}
     booked = scores.get("booked")
     found = scores.get("found")
-    return (not row["attention"], position,
+    return (row["urgency"], position,
             SEGMENT_PRIORITY.get(row.get("segment") or "", UNSEGMENTED_PRIORITY),
             booked if booked is not None else 999, -(found or 0), row["name"].lower())
 
@@ -395,7 +450,10 @@ def apply(rows: Sequence[Mapping[str, Any]], f: Filters) -> list[Mapping[str, An
 
 def counts(rows: Sequence[Mapping[str, Any]]) -> dict[str, int]:
     out = {"all": sum(1 for r in rows if r["status"] != "do_not_contact"),
-           "action": sum(1 for r in rows if r["attention"])}
+           "action": sum(1 for r in rows if r["attention"]),
+           "callbacks_due": sum(1 for r in rows if r["callback_due"]),
+           "needs_outcome": sum(1 for r in rows if r["needs_outcome"]),
+           "ready": sum(1 for r in rows if r["ready"])}
     for s in STATUSES:
         out[s.key] = sum(1 for r in rows if r["status"] == s.key)
     return out

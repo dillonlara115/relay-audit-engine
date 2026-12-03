@@ -903,10 +903,26 @@ def backfill_leads(
             moved += 1
             if not dry_run:
                 store.retire_deal_stage(pid, leads.LEGACY_STAGE[stage])
+    # Prospects ingested before the number was kept in +1 form: without it a
+    # call or text in Quo cannot find them.
+    phones = 0
+    if not batch:
+        from app.tools.phones import parse_phone
+
+        for prospect in store.all_prospects():
+            if prospect.get("phone_e164") or not prospect.get("gbp_phone"):
+                continue
+            parsed = parse_phone(str(prospect["gbp_phone"]))
+            if parsed:
+                phones += 1
+                if not dry_run:
+                    store.set_phone_e164(prospect["place_id"], parsed.e164)
+
     verb = "would set" if dry_run else "set"
     console.print(f"pain points {verb}: [bold]{pains['phone']}[/] phone, [bold]{pains['website']}[/] website, "
                   f"[bold]{pains['unknown']}[/] not known")
     console.print(f"deal stages {'to move' if dry_run else 'moved'} to status: [bold]{moved}[/]")
+    console.print(f"phone numbers {'to put' if dry_run else 'put'} in dialable form: [bold]{phones}[/]")
 
 
 # ── call list ─────────────────────────────────────────────────────────────────

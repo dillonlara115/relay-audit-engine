@@ -886,21 +886,44 @@ def get_deal(prospect_id: str) -> dict[str, Any] | None:
     return snap.to_dict() if snap.exists else None
 
 
-def set_deal(prospect_id: str, **fields: str | None) -> None:
-    """Set, or with None clear, what a person decides about a lead: status,
-    owner, pain_override. Every change is kept in history, so when a call was
-    booked, or who had the lead before, stays answerable."""
-    allowed = {"status", "owner", "pain_override"}
-    unknown = set(fields) - allowed
+DEAL_FIELDS = frozenset({"status", "owner", "pain_override", "callback_on"})
+
+
+def set_deal(prospect_id: str, *, by: str = "", **fields: str | None) -> None:
+    """Set, or with None clear, what is decided about a lead: status, owner,
+    pain_override, callback_on (a YYYY-MM-DD day). Every change is kept in
+    history, so when a call was booked, or who had the lead before, stays
+    answerable. `by` names a non-person source ("quo") on the history row."""
+    unknown = set(fields) - DEAL_FIELDS
     if unknown:
         raise ValueError(f"not a deal field: {sorted(unknown)}")
     now = utcnow()
     doc: dict[str, Any] = {"prospect_id": prospect_id, "updated_at": now}
     for name, value in fields.items():
         doc[name] = value if value else firestore.DELETE_FIELD
+    if "status" in fields:
+        # When the status last moved: a call answered after this still needs
+        # its outcome recorded. updated_at will not do, an owner change moves it.
+        doc["status_at"] = now
     doc["history"] = firestore.ArrayUnion(
-        [{"field": name, "value": value or "", "at": now} for name, value in fields.items()])
+        [{"field": name, "value": value or "", "at": now, **({"by": by} if by else {})}
+         for name, value in fields.items()])
     get_client().collection(DEALS).document(prospect_id).set(doc, merge=True)
+
+
+def add_deal_note(prospect_id: str, text: str, *, by: str = "") -> None:
+    """A dated line a person wrote about a lead. Appended, never edited."""
+    now = utcnow()
+    get_client().collection(DEALS).document(prospect_id).set({
+        "prospect_id": prospect_id, "updated_at": now,
+        "notes": firestore.ArrayUnion([{"text": text, "at": now, **({"by": by} if by else {})}]),
+    }, merge=True)
+
+
+def set_phone_e164(prospect_id: str, phone_e164: str) -> None:
+    """The backfill for prospects ingested before the number was kept."""
+    get_client().collection(PROSPECTS).document(prospect_id).set(
+        {"phone_e164": phone_e164, "updated_at": utcnow()}, merge=True)
 
 
 def retire_deal_stage(prospect_id: str, status: str) -> None:

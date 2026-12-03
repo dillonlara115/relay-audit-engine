@@ -54,6 +54,20 @@ def _suppress(prospect_id: str, prospect: Mapping[str, Any], phone: str, reason:
     store.mark_suppressed(prospect_id, reason)
 
 
+def _mark_no_answer(prospect_id: str, prospect: Mapping[str, Any]) -> None:
+    """A call nobody picked up moves a lead from New to No answer, which is
+    what the caller would have set by hand. It never touches a status a
+    person moved past that: a callback, a booked call, a no."""
+    from app.console import leads
+
+    try:
+        deal = store.get_deal(prospect_id) or {}
+        if leads.status_of(deal, prospect) in ("new", "no_answer"):
+            store.set_deal(prospect_id, by="quo", status="no_answer")
+    except Exception:  # noqa: BLE001 - the call is on record; the status is a convenience
+        pass
+
+
 # What the carrier finally did with a text we sent. Each is terminal.
 DELIVERY = {"message.delivered": "delivered", "message.failed": "failed",
             "message.undelivered": "undelivered"}
@@ -110,13 +124,19 @@ async def handle(payload: Mapping[str, Any]) -> Outcome:
         return Outcome("reply", pid, intent, event.text[:80])
 
     if event.kind == "call_done":
-        store.add_touch(pid, {
-            "channel": "call", "direction": event.direction or "outgoing", "sent_at": now,
+        direction = event.direction or "outgoing"
+        touch = {
+            "channel": "call", "direction": direction, "sent_at": now,
             "duration": event.duration, "answered": event.answered, "to": event.phone,
             "resource_id": event.resource_id, "link": event.link, "logged_via": "quo",
-        })
+        }
+        if event.user_id:
+            touch["quo_user_id"] = event.user_id
+        store.add_touch(pid, touch)
         if not store.get_sequence(pid):
             store.save_sequence(outreach.open_sequence(pid))
+        if direction == "outgoing" and not event.answered:
+            _mark_no_answer(pid, prospect)
         return Outcome("touch", pid, detail=f"{event.direction} call, {event.duration}s")
 
     if event.kind == "call_summary":

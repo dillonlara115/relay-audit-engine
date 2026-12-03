@@ -71,6 +71,7 @@ class Event:
     next_steps: tuple[str, ...] = ()
     link: str = ""
     raw_type: str = ""
+    user_id: str = ""                # the Quo user on the call, when Quo says
 
 
 def _headers() -> dict[str, str]:
@@ -319,7 +320,8 @@ def parse_event(payload: Mapping[str, Any]) -> Event:
                  text=" ".join(str(res.get("text") or "").split()),
                  status=str(res.get("status") or ""), duration=duration,
                  answered=bool(res.get("answeredAt")) or duration > 0,
-                 contact_ids=contact_ids, link=link, raw_type=raw_type)
+                 contact_ids=contact_ids, link=link, raw_type=raw_type,
+                 user_id=str(res.get("userId") or ""))
 
 
 STOP_WORDS = frozenset({"stop", "stopall", "unsubscribe", "cancel", "end", "quit"})

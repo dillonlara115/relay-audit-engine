@@ -316,7 +316,18 @@ def prospect_fields(record: PlaceRecord, *, market_id: str, batch_id: str) -> di
         "domain": record.domain,
         "market_id": market_id,
         "latest_batch_id": batch_id,
+        # The Google number in +1 form, so a call or text in Quo to this
+        # number finds its prospect without anyone adding the contact first.
+        # None when unparseable, which the upsert drops rather than stores.
+        "phone_e164": _e164(record.gbp_phone),
     }
+
+
+def _e164(raw: str | None) -> str | None:
+    from app.tools.phones import parse_phone
+
+    parsed = parse_phone(str(raw or ""))
+    return parsed.e164 if parsed else None
 
 
 # ── one business, by hand ─────────────────────────────────────────────────────

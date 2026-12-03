@@ -24,6 +24,7 @@ def ledger(monkeypatch):
     from app.agents import classifier
 
     written = {"touches": [], "replies": [], "sequences": [], "suppressions": [], "updates": [], "claimed": []}
+    written["prospects"] = None
     prospects = {"CT1": {"place_id": "p1", "business_name": "Apex", "domain": "apex.com", "phone_e164": "+19702241200"}}
     monkeypatch.setattr(quo_events.store, "prospect_by_quo_contact", lambda cid: prospects.get(cid))
     monkeypatch.setattr(quo_events.store, "prospect_by_phone",
@@ -45,6 +46,10 @@ def ledger(monkeypatch):
     monkeypatch.setattr(quo_events.store, "touch_by_resource",
                         lambda pid, rid: ("t1", {"resource_id": rid}) if rid == "AC2" else None)
     monkeypatch.setattr(quo_events.store, "update_touch", lambda pid, tid, f: written["updates"].append((pid, tid, f)))
+    written["deals"], written["deal"] = [], {}
+    monkeypatch.setattr(quo_events.store, "get_deal", lambda pid: written["deal"].get(pid))
+    monkeypatch.setattr(quo_events.store, "set_deal",
+                        lambda pid, by="", **kw: written["deals"].append((pid, by, kw)))
 
     async def fake_classify(body, *, subject=""):
         intent = outreach.INTERESTED if "call me" in body.lower() else outreach.OTHER
@@ -107,6 +112,43 @@ def test_a_finished_call_is_a_touch_and_its_summary_attaches(ledger):
     out = run(quo_events.handle(summary))
     assert out.action == "summary"
     assert ledger["updates"][0] == ("p1", "t1", {"summary": ["Owner interested."], "next_steps": ["Send the report."]})
+
+
+def _call(*, answered, event_id="EV5", call_id="AC5", contact=None, phone="+19702241200", direction="outgoing"):
+    res = {"id": call_id, "direction": direction, "status": "completed",
+           "duration": 95 if answered else 0, "userId": "US1"}
+    if answered:
+        res["answeredAt"] = "2026-12-03T15:00:00Z"
+    return {"id": event_id, "type": "call.completed", "data": {
+        "resource": res,
+        "context": {"recipientIdentifiers": [phone], "senderIdentifier": phone,
+                    "contacts": {"ids": [contact] if contact else []}}}}
+
+
+def test_a_call_to_a_lead_nobody_added_to_quo_is_matched_by_its_number(ledger):
+    """The number is kept in +1 form at ingest, so the call finds its prospect
+    with no Quo contact on record."""
+    out = run(quo_events.handle(_call(answered=True)))
+    assert out.action == "touch" and out.prospect_id == "p1"
+    assert ledger["touches"][0][1]["quo_user_id"] == "US1"
+
+
+def test_an_unanswered_call_moves_a_new_lead_to_no_answer(ledger):
+    run(quo_events.handle(_call(answered=False)))
+    assert ledger["touches"][0][1]["answered"] is False
+    assert ledger["deals"] == [("p1", "quo", {"status": "no_answer"})]
+
+
+def test_an_unanswered_call_never_overrides_a_status_a_person_set(ledger):
+    ledger["deal"]["p1"] = {"status": "callback"}
+    run(quo_events.handle(_call(answered=False)))
+    assert ledger["deals"] == []
+
+
+def test_an_answered_or_incoming_call_leaves_the_status_alone(ledger):
+    run(quo_events.handle(_call(answered=True)))
+    run(quo_events.handle(_call(answered=False, direction="incoming", event_id="EV6", call_id="AC6")))
+    assert ledger["deals"] == [] and len(ledger["touches"]) == 2
 
 
 def test_task_and_contact_events_are_ignored_without_a_claim(ledger):
