@@ -313,20 +313,70 @@
   .search-form .input { @apply w-full; }
   .stage-form { @apply flex flex-row items-center gap-1.5 justify-end; }
   .stage-form .select { @apply w-auto min-w-36; }
-  /* Master list: filters in one row, the search box takes what is left. */
-  .search-form.filters { @apply flex flex-wrap items-end gap-2; }
+  /* Lists of leads. The search box takes the row; the rest of the filters
+     sit in one popover, and what is narrowing the list shows as chips. */
+  .search-form.filters { @apply flex flex-wrap items-center gap-2; }
   .search-form.filters .search { @apply flex-1 basis-64; }
   .search-form.filters .input.search { @apply w-auto; }
   .filter { @apply flex flex-col gap-0.5; }
-  .filter:has(.checkbox) { @apply flex-row items-center gap-1.5 self-center; }
-  .filter .select { @apply w-auto min-w-32; }
-  .toolbar.bulk { @apply mt-2; }
-  .save-list { @apply mb-3; }
-  .save-list summary { @apply cursor-pointer font-semibold flex items-center gap-1.5; }
-  .save-list form { @apply mt-2 flex flex-wrap items-center gap-2; }
+  .filter:has(.checkbox) { @apply flex-row items-center gap-1.5; }
+  .filter .select { @apply w-full min-w-32; }
+  .filter-grid { @apply grid gap-2.5; }
+  details.popover > summary b { @apply text-ember; }
+  .save-list { @apply min-w-80; }
+  .windows .chip-x { @apply btn-soft gap-1; }
+  .windows .chip-x .ic { @apply w-3 h-3; }
+  .bulkbar .select { @apply w-auto; }
+  /* A name opens its lead; it reads as the link it is, button or anchor. */
+  .lead-open { @apply text-ember font-semibold text-left bg-transparent border-0 p-0 cursor-pointer leading-snug; font: inherit; font-weight: 600; }
+  .lead-open:hover { @apply underline; }
+  .btn.call { @apply whitespace-nowrap tabular-nums; }
+  .btn.call .ic { @apply w-4 h-4; }
+
+  /* The panel a lead opens in: what to say beside what happened. */
+  .work-box { @apply max-h-[92vh] overflow-y-auto; }
+  .work-head { @apply flex-row flex-nowrap items-start justify-between gap-3; }
+  .work-sub { @apply flex flex-wrap items-center gap-x-1.5 gap-y-1 mt-0.5; }
+  .work-actions { @apply flex flex-wrap items-center gap-2 pb-3.5 mb-3.5 border-b border-line; }
+  .work-cols { @apply grid gap-x-8 gap-y-4; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+  .work-cols h4 { @apply mt-4 mb-1; }
+  .work-cols h4:first-child { @apply mt-0; }
+  .outcomes { @apply flex flex-wrap gap-1.5 mb-1; }
+  .outcomes .btn:checked { @apply btn-primary; }
+  .outcomes .btn.danger { @apply text-error; }
+  .outcomes .btn.danger:checked { @apply btn-error text-error-content; }
+  .callback-day { @apply hidden; }
+  .outcome-form:has(input[value="callback"]:checked) .callback-day { @apply block; }
+  .callback-day .input { @apply w-auto; }
+  .work-fields { @apply flex flex-wrap gap-3 mt-2; }
+  .work-fields .select { @apply w-auto; }
+  .work-save { @apply mt-3; }
+  .outcome-form .textarea { @apply w-full; }
+
+  /* On a phone a list of leads is a stack of cards: who, the number to tap,
+     where it stands, what to do. The columns that are only for comparing
+     rows stay on the desk. */
+  @media (max-width: 640px) {
+    .rowcards .table-wrap { @apply border-0 bg-transparent overflow-visible; }
+    .rowcards .table-wrap table { @apply block min-w-0; }
+    .rowcards thead { @apply hidden; }
+    .rowcards tbody { @apply flex flex-col gap-2; }
+    .rowcards tbody tr { @apply grid gap-x-2 gap-y-1.5 items-center bg-base-100 border border-line rounded-box p-3; grid-template-columns: auto 1fr; }
+    .rowcards tbody tr.attention { @apply border-l-4 border-l-primary; }
+    .rowcards tbody tr:hover td { @apply bg-transparent; }
+    .rowcards td { @apply block p-0 border-0; }
+    .rowcards tr.attention td:first-child { box-shadow: none; }
+    .rowcards td.pick, .rowcards .c-owner, .rowcards .c-last, .rowcards .c-score { @apply hidden; }
+    .rowcards .c-lead, .rowcards .c-call, .rowcards .c-next { grid-column: 1 / -1; }
+    .rowcards .c-call:empty, .rowcards .c-next:empty { @apply hidden; }
+    .rowcards td[colspan] { grid-column: 1 / -1; }
+    .tabs-row { @apply flex-nowrap overflow-x-auto; }
+  }
   .lastc { @apply inline-flex items-center gap-1.5 text-sm whitespace-nowrap; }
   .lastc .ic { @apply w-4 h-4 text-ink2; }
   .nextstep { @apply text-sm; }
+  td.c-next { @apply min-w-44; }
+  td.c-lead { @apply min-w-52; }
   .nextstep.attention { @apply text-ember font-semibold; }
   .excerpt { @apply text-sm text-ink2 mt-0.5 max-w-xs; }
   tr.attention td:first-child { box-shadow: inset 3px 0 0 var(--color-primary); }
@@ -477,3 +527,17 @@
 /* The crawl-issue dialog carries wide tables of URLs; daisyUI's modal-box
    width is set from its own layer, so the override lives out here too. */
 .modal-box.issue-box { max-width: 60rem; width: 94vw; }
+
+/* More of the same: rules that have to beat daisyUI's own layer. The active
+   quick-pick link reads like the active view toggle; the panel a lead opens
+   in is wide on a desk and the whole screen on a phone, where the number to
+   tap spans the card and a tab never breaks across two lines. */
+.windows a.on { --btn-color: var(--color-base-100); border-color: var(--color-primary); color: var(--color-ember); }
+.modal-box.work-box { max-width: 1040px; width: calc(100vw - 32px); }
+.btn.work-jump { display: none; }
+@media (max-width: 640px) {
+  .btn.work-jump { display: inline-flex; }
+  .modal-box.work-box { width: 100vw; max-width: none; height: 100dvh; max-height: none; border-radius: 0; }
+  .rowcards .c-call .btn { width: 100%; height: 2.75rem; }
+  .tabs-row .tab { white-space: nowrap; flex-shrink: 0; }
+}

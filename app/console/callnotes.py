@@ -50,6 +50,30 @@ RULES = [
 ]
 
 
+# The checks behind each call-list pain, most telling first. The panel shows
+# the notes of the ones that failed, so the caller sees why the label says
+# what it says. Codes only from the criteria doc.
+PAIN_CHECKS: dict[str, tuple[str, ...]] = {
+    "phone": ("B1", "B7", "B3", "B4", "B5", "B2"),
+    "website": ("C1", "C2", "C3", "C4", "C16", "F11", "C17", "C5", "C6", "C7", "F9", "F8"),
+}
+
+
+def pain_reasons(pain: str, checks: Sequence[Mapping[str, Any]], *, has_website: bool = True,
+                 limit: int = 3) -> list[str]:
+    """Why the lead reads as this pain: the notes of the failed checks behind
+    it. Empty when nothing on record supports it, which is its own answer."""
+    if pain == "website" and not has_website:
+        return ["There is no website on their Google profile."]
+    by_code = {str(c.get("code")): c for c in checks}
+    out = []
+    for code in PAIN_CHECKS.get(pain, ()):
+        c = by_code.get(code)
+        if c and c.get("status") == "fail" and _line(c.get("note")):
+            out.append(_line(c.get("note")))
+    return out[:limit]
+
+
 def _line(text: Any) -> str:
     cleaned, _ = sanitize(" ".join(str(text or "").split()))
     return cleaned

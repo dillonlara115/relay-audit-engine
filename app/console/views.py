@@ -187,22 +187,27 @@ def _render(template: str, **ctx: Any) -> str:
     ctx.setdefault("script", Markup(""))
     ctx.setdefault("body_attrs", Markup(""))
     ctx.setdefault("notice", None)
-    # Helpers build HTML with esc() inside them. Templates get them wrapped as
-    # Markup so autoescape leaves the result alone; the Python callers still
-    # on shell() get plain str, because str + Markup escapes the str and a
-    # screen that concatenates its body would lose its own tags.
-    # Registered as environment globals, not just context: a macro imported
-    # from another file does not see the caller's context, and the Outreach
-    # card is one. Idempotent, so every render can afford to call it.
+    _register_globals()
+    active = ctx.get("active", "overview")
+    ctx["active"] = _ACTIVE_ALIASES.get(active, active)
+    return _env.get_template(template).render(**ctx)
+
+
+def _register_globals() -> None:
+    """Helpers build HTML with esc() inside them. Templates get them wrapped as
+    Markup so autoescape leaves the result alone; the Python callers still
+    on shell() get plain str, because str + Markup escapes the str and a
+    screen that concatenates its body would lose its own tags.
+    Registered as environment globals, not just context: a macro imported
+    from another file does not see the caller's context, and the Outreach
+    card is one. Idempotent, so every render, and a fragment rendered on its
+    own, can afford to call it."""
     _env.globals.setdefault("icon", icon)
     _env.globals.setdefault("tag_titles", _tag_titles())
     for name in ("csrf_field", "status_pill", "chip", "tiles", "progress_bar",
                  "scan_label", "score_headers", "score_legend", "contact_cell",
                  "outreach_cell"):
         _env.globals.setdefault(name, _markup(globals()[name]))
-    active = ctx.get("active", "overview")
-    ctx["active"] = _ACTIVE_ALIASES.get(active, active)
-    return _env.get_template(template).render(**ctx)
 
 
 def esc(value: Any) -> str:
@@ -1529,11 +1534,17 @@ def render_audit(*, audit: Mapping[str, Any], prospect: Mapping[str, Any],
                    notice=notice)
 
 
+# Pill kinds for the two call-list pains. Phone is the one we sell hardest.
+PAIN_PILL = {"phone": "tint", "website": "info"}
+
+
 def render_leads(rows: Sequence[Mapping[str, Any]], *, filters: Any = None, view: str = "table",
                  tab: str = "", operators: Sequence[str] = (), call_list: Mapping[str, Any] | None = None,
                  runs: Sequence[Mapping[str, Any]] = (),
                  csrf: str, notice: tuple[str, str] | None = None) -> str:
-    """The master list, or one call list over it: a table, or a board by status."""
+    """The master list, or one call list over it: a table, or a board by status.
+    Rows are read only; a lead opens in the call panel."""
+    import dataclasses
     from urllib.parse import urlencode
 
     from app import painpoint
@@ -1548,27 +1559,72 @@ def render_leads(rows: Sequence[Mapping[str, Any]], *, filters: Any = None, view
         tab = "action" if counts["action"] else "all"
     shown = leads.filter_rows(narrowed, tab=tab if view == "table" else
                               ("action" if tab == "action" else "all"))
-    query = f.to_query()
-    if call_list is not None:  # the saved filters live on the list, not the URL
-        query = {k: v for k, v in query.items() if k in ("q", "owner")}
+    on_list = call_list is not None
 
-    def href(**over: str) -> str:
-        params = {**query, "view": view, "tab": tab, **over}
+    def query_of(flt: Any) -> dict[str, str]:
+        query = flt.to_query()
+        # The saved filters live on the list, not the URL.
+        return {k: v for k, v in query.items() if k in ("q", "owner")} if on_list else query
+
+    def href(flt: Any = f, **over: str) -> str:
+        params = {**query_of(flt), "view": view, "tab": tab, **over}
         return "?" + urlencode({k: v for k, v in params.items() if v})
 
-    base = f"/console/calllists/{call_list['id']}" if call_list is not None else "/console/leads"
-    title = str(call_list.get("name") or "Call list") if call_list is not None else "Master list"
-    return _render("leads.html", title=title, active="calllists" if call_list is not None else "leads",
+    # Owner is a quick pick, not a dropdown: two people work these lists.
+    owner_links = [("Everyone", href(dataclasses.replace(f, owner="")), not f.owner)]
+    owner_links += [(o, href(dataclasses.replace(f, owner=o)), f.owner == o) for o in operators]
+    owner_links.append(("Unowned", href(dataclasses.replace(f, owner=leads.UNOWNED)), f.owner == leads.UNOWNED))
+
+    # What is narrowing the list right now, each removable on its own.
+    chips: list[tuple[str, str]] = []
+    if not on_list:
+        opts = {key: dict(pairs) for key, pairs in leads.options(rows, operators, runs).items()}
+
+        def without(field: str, value: str) -> str:
+            kept = tuple(v for v in getattr(f, field) if v != value)
+            return href(dataclasses.replace(f, **{field: kept}))
+
+        for field, key in (("runs", "run"), ("markets", "market"), ("pains", "pain"),
+                           ("statuses", "status"), ("segments", "segment")):
+            chips += [(opts[key].get(v, v), without(field, v)) for v in getattr(f, field)]
+        if f.include_excluded:
+            chips.append(("Gate excluded shown", href(dataclasses.replace(f, include_excluded=False))))
+        if f.include_earlier:
+            chips.append(("Earlier sweeps included", href(dataclasses.replace(f, include_earlier=False))))
+
+    base = f"/console/calllists/{call_list['id']}" if on_list else "/console/leads"
+    title = str(call_list.get("name") or "Call list") if on_list else "Master list"
+    return _render("leads.html", title=title, active="calllists" if on_list else "leads",
                    csrf=csrf, notice=notice, view=view, tab=tab, rows=shown, counts=counts,
-                   tabs=[(k, label, counts.get(k, 0), href(tab=k)) for k, label in leads.TABS],
+                   # A status nobody is in is not worth a tab; the board still
+                   # shows every column, so the pipeline keeps its shape there.
+                   tabs=[(k, label, counts.get(k, 0), href(tab=k)) for k, label in leads.TABS
+                         if k in ("action", "all") or k == tab or counts.get(k, 0)],
                    table_href=href(view="table"), board_href=href(view="board"),
                    export_href=f"{base}/export.csv{href()}", base=base,
                    columns=leads.columns(shown), statuses=[(s.key, s.label) for s in leads.STATUSES],
-                   stops_email=sorted(leads.STOPS_EMAIL), operators=list(operators),
-                   pain_choices=painpoint.CHOICES, options=leads.options(rows, operators, runs),
-                   f=f, call_list=call_list, saved=f.to_saved(),
+                   operators=list(operators), options=leads.options(rows, operators, runs),
+                   owner_links=owner_links, chips=chips, clear_href=href(leads.Filters(q=f.q, owner=f.owner)),
+                   pain_pill=PAIN_PILL, f=f, call_list=call_list, saved=f.to_saved(),
                    describe=f.describe({str(b["batch_id"]): leads.run_label(b) for b in runs}),
                    total=len(narrowed), unowned=leads.UNOWNED)
+
+
+def render_panel(*, row: Mapping[str, Any], notes: Mapping[str, Any], reasons: Sequence[str],
+                 history: Sequence[Mapping[str, Any]], operators: Sequence[str] = (),
+                 next_id: str = "", csrf: str) -> str:
+    """The call panel for one lead: a fragment, dropped into the list's dialog."""
+    from app import painpoint
+    from app.console import leads
+
+    outcomes = [(s.key, s.label) for s in leads.STATUSES if s.key not in ("new", "do_not_contact")]
+    ctx = dict(r=row, notes=notes, reasons=list(reasons), history=list(history),
+               outcomes=outcomes, operators=list(operators), next_id=next_id, csrf=csrf,
+               pain_choices=painpoint.CHOICES, pain_labels=painpoint.LABELS, pain_pill=PAIN_PILL,
+               unowned=leads.UNOWNED,
+               stops=", ".join(leads.STATUS_LABELS[k] for k, _ in outcomes if k in leads.STOPS_EMAIL))
+    _register_globals()
+    return _env.get_template("_panel.html").render(**ctx)
 
 
 def render_call_lists(lists: Sequence[Mapping[str, Any]], *, csrf: str,

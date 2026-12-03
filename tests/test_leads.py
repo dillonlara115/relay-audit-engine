@@ -313,29 +313,122 @@ def test_the_master_list_lands_on_needs_action_and_offers_board_and_csv():
     page = views.render_leads(_mixed(), csrf="t", operators=["Dillon", "Sam"])
     assert 'aria-selected="true">Needs action <b>2</b>' in page
     assert 'href="?view=board&amp;tab=action"' in page and "/console/leads/export.csv" in page
-    assert page.count('action="/console/leads/p1/status"') == 1
-    assert 'action="/console/leads/p1/owner"' in page and 'action="/console/leads/p1/pain"' in page
     assert 'action="/console/calllists"' in page, "save as call list"
     assert 'href="/console/leads"' in page and 'href="/console/calllists"' in page, "both in the nav"
+
+
+def test_rows_are_for_reading_and_dialling_and_open_in_the_panel():
+    """No form per row: a list of hundreds stays light, and a lead's status,
+    owner and pain are set in the panel it opens."""
+    page = views.render_leads(_mixed(), tab="all", csrf="t", operators=["Dillon", "Sam"])
+    assert 'action="/console/leads/p1/' not in page, "no per-row forms"
+    assert 'href="/console/audits/a1" data-work="p1"' in page, "the name opens the panel, and is still a link"
+    assert 'href="tel:+17195550100"' in page and 'aria-label="Call Patriot Roofing"' in page
+    assert '<dialog class="modal" id="work"' in page and "/panel'" in page
+    assert page.count('class="checkbox checkbox-primary checkbox-sm pick-row"') == 3
+    assert 'id="bulkbar" method="post" action="/console/leads/assign"' in page
+
+
+def test_a_do_not_contact_lead_has_no_number_to_dial():
+    """Rule 3: nothing on the list invites contact with a suppressed lead."""
+    page = views.render_leads(_mixed(), filters=leads.Filters(statuses=("do_not_contact",)),
+                              tab="do_not_contact", csrf="t")
+    assert "Gone" in page and "tel:" not in page
+
+
+def test_the_owner_is_a_quick_pick_and_active_filters_are_removable():
+    f = leads.Filters(markets=("pueblo",), pains=("phone",), owner="Sam")
+    page = views.render_leads(_mixed(), filters=f, tab="all", csrf="t", operators=["Dillon", "Sam"])
+    assert 'class="on" aria-current="true">Sam</a>' in page and ">Everyone</a>" in page
+    assert 'aria-label="Remove filter: Pueblo"' in page and 'aria-label="Remove filter: Phone / AI voicemail"' in page
+    assert "Clear filters" in page
+    listed = views.render_leads(_mixed(), filters=f, tab="all", csrf="t", operators=["Dillon", "Sam"],
+                                call_list={"id": "cl1", "name": "Pueblo phone"})
+    assert "Remove filter" not in listed, "a saved list's filters are fixed"
 
 
 def test_the_board_shows_every_status_as_a_column():
     page = views.render_leads(_mixed(), view="board", tab="all", csrf="t")
     assert page.count('<section class="board-col"') == len(leads.STATUSES)
     assert page.count('<article class="lead-card') == 3
+    assert 'data-work="p1"' in page and "<select" not in page.split('class="board"', 1)[1].split("</dialog>")[0]
 
 
-def test_choosing_a_status_that_ends_talks_warns_first():
-    page = views.render_leads(_mixed(), csrf="t")
-    assert "function statusConfirm(form)" in page and "follow-up emails still scheduled will stop" in page
-    assert "suppresses them for good" in page
-    stops = page.split("STOPS_EMAIL =", 1)[1].split(";", 1)[0]
-    assert '"call_booked"' in stops and '"do_not_contact"' in stops and '"callback"' not in stops
-
-
-def test_without_operators_there_is_no_owner_picker():
+def test_without_operators_there_is_no_owner_to_assign():
     page = views.render_leads(_mixed(), csrf="t", operators=[])
-    assert 'action="/console/leads/p1/owner"' not in page
+    assert 'aria-label="Set owner on ticked leads"' not in page
+
+
+# ── The call panel ────────────────────────────────────────────────────────────
+
+
+def _panel(row=None, *, deal=None, touches=(), next_id="p2", prospect=None, reasons=("No way to book a time online.",)):
+    from app.console import callnotes
+
+    p = {**PATRIOT, "phone_e164": "+17195550100", "website_url": "https://patriot.example", **(prospect or {})}
+    r = row or leads.one("p1", prospect=p, audits=[pub()], sequence=None, touches=list(touches), replies=[],
+                         deal=deal or {}, now=NOW)
+    notes = callnotes.build(prospect=p, audit=pub(), checks=[], definitions={}, findings_doc=None)
+    return views.render_panel(row=r, notes=notes, reasons=list(reasons),
+                              history=leads.history(list(touches), [], deal or {}),
+                              operators=["Dillon", "Sam"], next_id=next_id, csrf="t")
+
+
+def test_the_panel_leads_with_the_number_and_why_to_call():
+    page = _panel()
+    assert 'class="btn btn-primary btn-lg call" href="tel:+17195550100"' in page
+    assert "Phone / AI voicemail" in page and "No way to book a time online." in page
+    assert 'action="/console/leads/p1/outcome"' in page and 'name="next" value="p2"' in page
+    assert 'name="status" value="no_answer"' in page and 'value="new"' not in page.split("outcomes")[1].split("</div>")[0]
+    assert ">Save and next</button>" in page and 'name="callback_on"' in page
+    assert "<html" not in page, "a fragment, not a page"
+
+
+def test_the_last_lead_on_a_list_only_offers_save():
+    assert "Save and next" not in _panel(next_id="")
+
+
+def test_a_suppressed_lead_opens_with_nothing_to_dial_or_record():
+    page = _panel(prospect={"suppressed": True})
+    assert "tel:" not in page and "outcome-form" not in page and "Do not contact." in page
+
+
+def test_the_history_shows_what_quo_reported_and_what_was_noted():
+    touches = [{"channel": "call", "sent_at": NOW - DAY, "answered": True, "duration": 185,
+                "summary": ["Owner wants pricing."], "next_steps": ["Send the report."],
+                "link": "https://my.quo.com/c/2"},
+               {"channel": "call", "sent_at": NOW - 2 * DAY, "answered": False, "duration": 0},
+               {"channel": "call", "direction": "incoming", "sent_at": NOW, "answered": True, "duration": 40}]
+    deal = {"notes": [{"text": "Call after 3pm", "at": NOW - DAY}],
+            "history": [{"field": "status", "value": "no_answer", "at": NOW - 2 * DAY, "by": "quo"},
+                        {"field": "owner", "value": "Sam", "at": NOW}]}
+    events = leads.history(touches, [], deal)
+    assert [e["title"] for e in events] == ["They called, 40 sec", "Call, 3 min", "Note",
+                                           "Call, no answer", "Status: No answer (set from the unanswered call)"]
+    assert events[1]["lines"] == ["Owner wants pricing.", "Next: Send the report."]
+    page = _panel(touches=touches, deal=deal)
+    assert "Owner wants pricing." in page and "Next: Send the report." in page and "Call after 3pm" in page
+    assert 'href="https://my.quo.com/c/2"' in page
+
+
+def test_the_panel_says_when_a_picked_up_call_has_no_outcome():
+    touches = [{"channel": "call", "sent_at": NOW, "answered": True, "duration": 200}]
+    assert "no outcome recorded since" in _panel(touches=touches, deal={"status": "no_answer", "status_at": NOW - DAY})
+    assert "no outcome recorded since" not in _panel()
+
+
+def test_pain_reasons_are_the_failed_checks_behind_the_label():
+    from app.console import callnotes
+
+    checks = [{"code": "B1", "status": "fail", "note": "Nobody can book a time without a call back."},
+              {"code": "B7", "status": "pass", "note": "Open late."},
+              {"code": "C3", "status": "fail", "note": "The site is slow on a phone."},
+              {"code": "B3", "status": "fail", "note": "There is no way to text them."}]
+    assert callnotes.pain_reasons("phone", checks) == ["Nobody can book a time without a call back.",
+                                                        "There is no way to text them."]
+    assert callnotes.pain_reasons("website", checks) == ["The site is slow on a phone."]
+    assert callnotes.pain_reasons("website", [], has_website=False) == ["There is no website on their Google profile."]
+    assert callnotes.pain_reasons("", checks) == []
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
@@ -364,6 +457,17 @@ def deal_store(monkeypatch):
                         ("all_replies", []), ("all_deals", {}),
                         ("all_prospects", [{"place_id": "p1", **PATRIOT}])):
         monkeypatch.setattr(routes.store, name, lambda *a, _v=value, **k: _v)
+    written["notes"], written["prospect"] = [], {"place_id": "p1", **PATRIOT}
+    monkeypatch.setattr(routes.store, "add_deal_note", lambda pid, text, by="": written["notes"].append((pid, text, by)))
+    monkeypatch.setattr(routes.store, "get_prospect", lambda pid: written["prospect"] if pid == "p1" else None)
+    monkeypatch.setattr(routes.store, "get_deal", lambda pid: {"owner": "Sam"})
+    monkeypatch.setattr(routes.store, "touches_for", lambda pid: [])
+    monkeypatch.setattr(routes.store, "replies_for", lambda pid: [])
+    monkeypatch.setattr(routes.store, "audits_for_prospect", lambda pid: [pub()])
+    monkeypatch.setattr(routes.store, "audit_checks",
+                        lambda aid: [{"code": "B1", "status": "fail", "note": "Nobody can book a time online."}])
+    monkeypatch.setattr(routes.store, "all_check_defs", lambda: [{"code": "B1", "section": "booked", "title": "Booking"}])
+    monkeypatch.setattr(routes.store, "get_draft_findings", lambda aid: None)
     monkeypatch.setenv("OPERATORS", "Dillon, Sam")
     get_config.cache_clear()
     yield written
@@ -478,6 +582,66 @@ def test_a_call_list_renders_its_leads_and_exports_them(client, deal_store):
     assert csv.status_code == 200 and "Patriot Roofing" in csv.text
     assert 'filename="pueblo-phone-' in csv.headers["content-disposition"]
     assert client.get("/console/calllists/nope").status_code == 404
+
+
+def test_the_panel_route_is_gated_and_returns_the_fragment(client, deal_store):
+    assert client.get("/console/leads/p1/panel").status_code == 401
+    sign_in(client)
+    page = client.get("/console/leads/p1/panel?next=p2").text
+    assert "Patriot Roofing" in page and "Nobody can book a time online." in page
+    assert 'name="next" value="p2"' in page and "<html" not in page
+    assert 'value="p2"' not in client.get("/console/leads/p1/panel?next=../x").text, "next must look like an id"
+    assert client.get("/console/leads/nope/panel").status_code == 404
+
+
+def test_an_outcome_records_status_callback_note_and_moves_to_the_next_lead(client, deal_store):
+    csrf = sign_in(client)
+    r = client.post("/console/leads/p1/outcome", follow_redirects=False,
+                    headers={"referer": "http://testserver/console/calllists/cl1?tab=all&open=p1"},
+                    data={"csrf": csrf, "status": "callback", "callback_on": "2026-12-09", "owner": "Dillon",
+                          "pain": "website", "note": "  Ask for  Mike ", "go": "next", "next": "p2"})
+    where = r.headers["location"]
+    assert where.startswith("/console/calllists/cl1?tab=all&open=p2&notice=lead_set"), where
+    assert deal_store["deals"] == [("p1", {"status": "callback"}), ("p1", {"callback_on": "2026-12-09"}),
+                                   ("p1", {"owner": "Dillon"}), ("p1", {"pain_override": "website"})]
+    assert deal_store["notes"] == [("p1", "Ask for Mike", "Dillon")]
+    assert deal_store["sequences"] == [], "a callback does not stop the emails"
+
+
+def test_an_outcome_that_is_not_a_callback_drops_a_leftover_callback_day(client, deal_store):
+    csrf = sign_in(client)
+    r = client.post("/console/leads/p1/outcome", follow_redirects=False,
+                    data={"csrf": csrf, "status": "no_answer", "callback_on": "2026-12-09", "owner": "Sam", "go": "stay",
+                          "next": "p2"})
+    assert "open=" not in r.headers["location"], "Save stays put"
+    assert deal_store["deals"] == [("p1", {"status": "no_answer"}), ("p1", {"callback_on": None})]
+
+
+def test_a_note_alone_is_an_outcome_too(client, deal_store):
+    csrf = sign_in(client)
+    client.post("/console/leads/p1/outcome", data={"csrf": csrf, "note": "Gatekeeper is Dana", "owner": "Sam",
+                                                   "pain": "auto"}, follow_redirects=False)
+    assert deal_store["deals"] == [] and deal_store["notes"] == [("p1", "Gatekeeper is Dana", "Sam")]
+
+
+def test_an_outcome_on_a_suppressed_lead_changes_nothing(client, deal_store):
+    csrf = sign_in(client)
+    deal_store["prospect"]["suppressed"] = True
+    r = client.post("/console/leads/p1/outcome", data={"csrf": csrf, "status": "callback", "note": "x"},
+                    follow_redirects=False)
+    assert "notice=lead_rejected" in r.headers["location"]
+    assert deal_store["deals"] == [] and deal_store["notes"] == []
+
+
+def test_a_bad_outcome_or_a_stale_form_changes_nothing(client, deal_store):
+    csrf = sign_in(client)
+    for data in ({"status": "maybe"}, {"status": "callback", "callback_on": "next tuesday"},
+                 {"owner": "Mallory"}, {"pain": "roof"}):
+        r = client.post("/console/leads/p1/outcome", data={"csrf": csrf, **data}, follow_redirects=False)
+        assert "notice=lead_rejected" in r.headers["location"], data
+    assert client.post("/console/leads/p1/outcome", data={"csrf": "x", "status": "won"}).status_code == 403
+    assert client.post("/console/leads/nope/outcome", data={"csrf": csrf, "status": "won"}).status_code == 404
+    assert deal_store["deals"] == [] and deal_store["notes"] == []
 
 
 # ── On the prospect page ──────────────────────────────────────────────────────

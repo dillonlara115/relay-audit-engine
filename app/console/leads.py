@@ -178,6 +178,87 @@ def build(*, audits: Sequence[Mapping[str, Any]], sequences: Iterable[Mapping[st
     return rows
 
 
+def one(prospect_id: str, *, prospect: Mapping[str, Any], audits: Sequence[Mapping[str, Any]],
+        sequence: Mapping[str, Any] | None, touches: Sequence[Mapping[str, Any]],
+        replies: Sequence[Mapping[str, Any]], deal: Mapping[str, Any] | None,
+        now: datetime | None = None) -> dict[str, Any]:
+    """The same row the list shows, for one lead: what the call panel opens on."""
+    now = now or datetime.now(timezone.utc)
+    return _row(prospect_id, prospect, sequence, home_audit(prospect_id, sequence, audits),
+                list(touches), list(replies), deal or {}, now)
+
+
+def _clock(value: Any) -> str:
+    when = _when(value)
+    if not when:
+        return ""
+    local = when.astimezone(LOCAL_TZ)
+    return f"{local.strftime('%b %d')}, {local.strftime('%I:%M %p').lstrip('0')}"
+
+
+def _minutes(seconds: Any) -> str:
+    seconds = int(seconds or 0)
+    if seconds < 60:
+        return f"{seconds} sec" if seconds else ""
+    return f"{round(seconds / 60)} min"
+
+
+def history(touches: Sequence[Mapping[str, Any]], replies: Sequence[Mapping[str, Any]],
+            deal: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    """Everything that happened with a lead, newest first: calls as Quo
+    reported them (with its summary and next steps), texts, emails, replies,
+    the notes a person wrote, and each status change. Nothing is inferred; a
+    call nobody summarised shows its length and nothing more."""
+    deal = deal or {}
+    events: list[tuple[datetime, dict[str, Any]]] = []
+    for t in touches:
+        when = _when(t.get("sent_at")) or _EPOCH
+        channel = str(t.get("channel") or "email")
+        incoming = (t.get("direction") or "outgoing") == "incoming"
+        lines: list[str] = []
+        if channel == "call":
+            length = _minutes(t.get("duration"))
+            if t.get("answered", True):
+                title = ("They called" if incoming else "Call") + (f", {length}" if length else "")
+            else:
+                title = "Missed their call" if incoming else "Call, no answer"
+            lines += [str(x) for x in t.get("summary") or [] if x]
+            lines += [f"Next: {x}" for x in t.get("next_steps") or [] if x]
+            icon = "phone"
+        elif channel == "sms":
+            title, icon = "Text sent", "message"
+            body = " ".join(str(t.get("body") or "").split())
+            if body:
+                lines.append(body[:200])
+        else:
+            title = f"Email {t['ordinal']} sent" if t.get("ordinal") else "Email sent"
+            icon = "mail"
+        events.append((when, {"kind": channel, "icon": icon, "title": title, "lines": lines,
+                              "when": _clock(when) if when != _EPOCH else "", "link": str(t.get("link") or "")}))
+    for r in replies:
+        when = _when(r.get("received_at")) or _EPOCH
+        label = outreach.INTENT_LABELS.get(str(r.get("intent") or ""), "Reply")
+        excerpt = " ".join(str(r.get("excerpt") or "").split())
+        channel = "text" if r.get("channel") == "sms" else "email"
+        events.append((when, {"kind": "reply", "icon": "reply", "title": f"They replied by {channel}: {label}",
+                              "lines": [excerpt[:200]] if excerpt else [],
+                              "when": _clock(when) if when != _EPOCH else "", "link": str(r.get("link") or "")}))
+    for n in deal.get("notes") or []:
+        if isinstance(n, Mapping) and n.get("text"):
+            when = _when(n.get("at")) or _EPOCH
+            events.append((when, {"kind": "note", "icon": "pen", "title": "Note", "lines": [str(n["text"])],
+                                  "when": _clock(when) if when != _EPOCH else "", "link": ""}))
+    for h in deal.get("history") or []:
+        if isinstance(h, Mapping) and h.get("field") == "status" and h.get("value") in STATUS_LABELS:
+            when = _when(h.get("at")) or _EPOCH
+            source = " (set from the unanswered call)" if h.get("by") == "quo" else ""
+            events.append((when, {"kind": "status", "icon": "check",
+                                  "title": f"Status: {STATUS_LABELS[h['value']]}{source}", "lines": [],
+                                  "when": _clock(when) if when != _EPOCH else "", "link": ""}))
+    events.sort(key=lambda e: e[0], reverse=True)
+    return [e for _, e in events]
+
+
 def _email_stage(prospect: Mapping[str, Any], seq: outreach.Sequence | None,
                  outgoing: list, last_reply: Mapping[str, Any] | None) -> tuple[str, str]:
     intent = str((last_reply or {}).get("intent") or "")

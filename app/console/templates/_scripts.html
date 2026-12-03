@@ -361,3 +361,87 @@ function sendConfirm(form) {
 })();
 </script>
 {%- endmacro %}
+
+
+{#- The call panel. Anything with data-work opens the dialog #work on that
+    lead; the panel itself comes from the server as one fragment, so a list
+    of hundreds carries no per-row forms. The lead after it in the list, as
+    it stands on screen, rides along so Save and next knows where to go.
+    A page that arrives with ?open=<id> opens that lead: that is how Save
+    and next lands. A modified click on a name still follows its link. -#}
+{% macro work_panel() -%}
+<script>
+(function () {
+  var d = document.getElementById('work');
+  var body = document.getElementById('work-body');
+  if (!d || !body) return;
+  function order() {
+    var seen = [];
+    document.querySelectorAll('[data-work]').forEach(function (el) {
+      if (el.offsetParent !== null && seen.indexOf(el.dataset.work) === -1) seen.push(el.dataset.work);
+    });
+    return seen;
+  }
+  function open(id) {
+    var all = order(), at = all.indexOf(id);
+    var after = at > -1 && all[at + 1] ? all[at + 1] : '';
+    body.innerHTML = '<p class="muted">Loading this lead...</p>';
+    if (!d.open) { if (typeof d.showModal === 'function') d.showModal(); else d.setAttribute('open', ''); }
+    fetch('/console/leads/' + encodeURIComponent(id) + '/panel' + (after ? '?next=' + encodeURIComponent(after) : ''),
+          {credentials: 'same-origin'})
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
+      .then(function (html) { body.innerHTML = html; body.scrollTop = 0; })
+      .catch(function () { body.innerHTML = '<p class="muted">Could not load this lead. Close this and try again.</p>'; });
+  }
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest ? e.target.closest('[data-work]') : null;
+    if (!el || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+    e.preventDefault();
+    open(el.dataset.work);
+  });
+  d.addEventListener('click', function (e) {
+    if (e.target.closest && e.target.closest('[data-close]')) d.close();
+  });
+  d.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!form.classList || !form.classList.contains('outcome-form')) return;
+    var picked = form.querySelector('input[name="status"]:checked');
+    if (picked && picked.dataset.confirm && !confirm(picked.dataset.confirm)) { e.preventDefault(); return; }
+    if (form.dataset.sent) { e.preventDefault(); return; }
+    form.dataset.sent = '1';
+  });
+  var m = /[?&]open=([^&#]+)/.exec(location.search);
+  if (m) {
+    var rest = location.search.replace(/([?&])open=[^&#]+&?/, '$1').replace(/[?&]$/, '');
+    if (window.history && history.replaceState) history.replaceState(null, '', location.pathname + rest + location.hash);
+    open(decodeURIComponent(m[1]));
+  }
+})();
+</script>
+{%- endmacro %}
+
+
+{#- Ticked rows. The bar with id bulkbar shows once a .pick-row is ticked and
+    says how many; #pick-all ticks every row on screen. The boxes carry
+    form="bulkbar", so the bar's own form submits them. -#}
+{% macro bulk_select() -%}
+<script>
+(function () {
+  var bar = document.getElementById('bulkbar');
+  if (!bar) return;
+  var count = document.getElementById('bulk-count');
+  var all = document.getElementById('pick-all');
+  function boxes() { return Array.prototype.slice.call(document.querySelectorAll('input.pick-row')); }
+  function sync() {
+    var n = boxes().filter(function (b) { return b.checked; }).length;
+    bar.classList.toggle('show', n > 0);
+    if (count) count.textContent = n + ' selected';
+  }
+  document.addEventListener('change', function (e) {
+    if (e.target === all) boxes().forEach(function (b) { if (b.offsetParent !== null) b.checked = all.checked; });
+    if (e.target === all || (e.target.classList && e.target.classList.contains('pick-row'))) sync();
+  });
+  sync();
+})();
+</script>
+{%- endmacro %}

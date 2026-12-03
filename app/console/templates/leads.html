@@ -1,43 +1,21 @@
 {% extends "base.html" %}
-{% from "_components.html" import page_header, pill, table_wrap, empty_row %}
-{% from "_scripts.html" import status_confirm %}
+{% from "_components.html" import page_header, pill, table_wrap, empty_row, modal_backdrop %}
+{% from "_scripts.html" import work_panel, bulk_select %}
 
-{#- The master list, or one saved call list over it. Status, owner and pain
-    are a person's call; the email pill is the ledger's. Choosing a status
-    that ends the conversation stops the follow-up emails, so the confirm
-    says so first. -#}
-{% macro status_form(r) -%}
-<form method="post" action="/console/leads/{{ r.prospect_id }}/status" class="stage-form"
-      data-name="{{ r.name }}" onsubmit="return statusConfirm(this)">
-  {{ csrf_field(csrf) }}
-  <select name="status" class="select select-sm" aria-label="Status for {{ r.name }}" onchange="this.form.requestSubmit()">
-    {% for k, label in statuses %}<option value="{{ k }}"{% if k == r.status %} selected{% endif %}>{{ label }}</option>{% endfor %}
-  </select>
-  <noscript><button class="btn btn-sm" type="submit">Set</button></noscript>
-</form>
+{#- The master list, or one saved call list over it. Rows are for reading
+    and dialling; a lead opens in the call panel, which is where its
+    status, owner, pain and notes are set. -#}
+{% macro lead_name(r) -%}
+{% if r.audit_id %}<a class="lead-open" href="/console/audits/{{ r.audit_id }}" data-work="{{ r.prospect_id }}" aria-haspopup="dialog">{{ r.name }}</a>
+{%- else %}<button type="button" class="lead-open" data-work="{{ r.prospect_id }}" aria-haspopup="dialog">{{ r.name }}</button>{% endif %}
 {%- endmacro %}
 
-{% macro owner_form(r) -%}
-{% if operators %}
-<form method="post" action="/console/leads/{{ r.prospect_id }}/owner" class="stage-form">
-  {{ csrf_field(csrf) }}
-  <select name="owner" class="select select-sm" aria-label="Owner of {{ r.name }}" onchange="this.form.requestSubmit()">
-    <option value=""{% if not r.owner %} selected{% endif %}>Nobody</option>
-    {% for o in operators %}<option value="{{ o }}"{% if o == r.owner %} selected{% endif %}>{{ o }}</option>{% endfor %}
-  </select>
-  <noscript><button class="btn btn-sm" type="submit">Set</button></noscript>
-</form>
-{% else %}<span class="muted text-sm">{{ r.owner or "" }}</span>{% endif %}
+{% macro call_button(r, block=false) -%}
+{% if r.tel and not r.suppressed %}<a class="btn btn-sm call{{ ' btn-block' if block else '' }}" href="tel:{{ r.tel }}" aria-label="Call {{ r.name }}">{{ icon("phone") }} {{ r.phone }}</a>{% endif %}
 {%- endmacro %}
 
-{% macro pain_form(r) -%}
-<form method="post" action="/console/leads/{{ r.prospect_id }}/pain" class="stage-form">
-  {{ csrf_field(csrf) }}
-  <select name="pain" class="select select-sm" aria-label="Primary pain for {{ r.name }}" onchange="this.form.requestSubmit()">
-    {% for k, label in pain_choices %}<option value="{{ k }}"{% if k == r.pain_choice %} selected{% endif %}>{% if k == "auto" %}{{ ("Auto: " ~ r.pain_label) if r.pain and not r.pain_overridden else "Auto: not known" }}{% else %}{{ label }}{% endif %}</option>{% endfor %}
-  </select>
-  <noscript><button class="btn btn-sm" type="submit">Set</button></noscript>
-</form>
+{% macro pain_pill_for(r) -%}
+{% if r.pain %}{{ pill(pain_pill[r.pain], r.pain_label) }}{% else %}<span class="muted text-sm">Not known</span>{% endif %}
 {%- endmacro %}
 
 {% macro lead_meta(r) -%}
@@ -63,56 +41,63 @@
 {% endset %}
 
 {% if call_list %}
-{{ page_header(call_list.name, describe ~ ". A saved filter over the master list: leads from later sweeps join it on their own.",
+{{ page_header(call_list.name, describe ~ ". Leads from later city runs join this list on their own.",
                primary_html=toggle, crumbs=[("/console/calllists", "Call lists"), (None, call_list.name)]) }}
 {% else %}
-{{ page_header("Master list", "Every lead from every city you run, in one place. Filter by city, pain point, status or owner, then save the filter as a call list.", primary_html=toggle) }}
+{{ page_header("Master list", "Every lead from every city you run. Open one to call it and record what happened.", primary_html=toggle) }}
 {% endif %}
 
-{#- Filters. On a call list they are fixed by the list; only the search and
-    an owner quick-pick narrow it further. -#}
 <div class="toolbar">
   <form method="get" class="search-form filters" role="search">
     <input type="hidden" name="view" value="{{ view }}"><input type="hidden" name="tab" value="{{ tab }}">
+    {% if f.owner %}<input type="hidden" name="owner" value="{{ f.owner }}">{% endif %}
     <label class="input search">{{ icon("search") }}<input type="search" name="q" value="{{ f.q }}" class="grow" placeholder="Search by business or city" aria-label="Search by business or city"></label>
     {% if not call_list %}
-    {% if options.run %}{{ filter_select("run", "Lead list", f.runs) }}{% endif %}
-    {{ filter_select("market", "City", f.markets) }}
-    {{ filter_select("pain", "Pain", f.pains) }}
-    {{ filter_select("status", "Status", f.statuses) }}
-    {{ filter_select("segment", "Segment", f.segments) }}
+    <details class="popover dropdown">
+      <summary>{{ icon("filter") }} Filters{% if chips %} <b>{{ chips|length }}</b>{% endif %}</summary>
+      <div class="inner filter-grid">
+        {% if options.run %}{{ filter_select("run", "Lead list", f.runs) }}{% endif %}
+        {{ filter_select("market", "City", f.markets) }}
+        {{ filter_select("pain", "Pain point", f.pains) }}
+        {{ filter_select("status", "Status", f.statuses) }}
+        {{ filter_select("segment", "Segment", f.segments) }}
+        <label class="filter"><input type="checkbox" name="excluded" value="1" class="checkbox checkbox-sm"{% if f.include_excluded %} checked{% endif %}> <span class="text-sm">Show gate excluded</span></label>
+        <label class="filter"><input type="checkbox" name="earlier" value="1" class="checkbox checkbox-sm"{% if f.include_earlier %} checked{% endif %}> <span class="text-sm">Include earlier sweeps</span></label>
+        <button class="btn btn-sm btn-primary" type="submit">Apply filters</button>
+      </div>
+    </details>
     {% endif %}
-    {{ filter_select("owner", "Owner", [f.owner]) }}
-    {% if not call_list %}
-    <label class="filter"><input type="checkbox" name="excluded" value="1" class="checkbox checkbox-sm"{% if f.include_excluded %} checked{% endif %}> <span class="text-sm">Show gate-excluded</span></label>
-    <label class="filter"><input type="checkbox" name="earlier" value="1" class="checkbox checkbox-sm"{% if f.include_earlier %} checked{% endif %}> <span class="text-sm">Include earlier sweeps</span></label>
-    {% endif %}
-    <button class="btn btn-sm" type="submit">Filter</button>
   </form>
-  <span class="muted text-sm">{{ rows|length }} of {{ total }}</span>
+  {% if not call_list %}
+  <details class="popover dropdown dropdown-end">
+    <summary>{{ icon("phone") }} Save as call list</summary>
+    <form method="post" action="/console/calllists" class="inner save-list">
+      {{ csrf_field(csrf) }}
+      {% for key in ("run", "market", "pain", "status", "segment") %}<input type="hidden" name="{{ key }}" value="{{ saved[key]|join(',') }}">{% endfor %}
+      <input type="hidden" name="owner" value="{{ saved.owner }}">
+      {% if saved.excluded %}<input type="hidden" name="excluded" value="1">{% endif %}
+      {% if saved.earlier %}<input type="hidden" name="earlier" value="1">{% endif %}
+      <p class="text-sm">Saves what is filtered now: <strong>{{ describe }}</strong>. New leads that match join it later.</p>
+      <label for="cl-name">Name</label>
+      <input id="cl-name" name="name" type="text" class="input input-sm" required maxlength="80" placeholder="Pueblo, phone pain">
+      <button class="btn btn-sm btn-primary mt-2" type="submit">Save call list</button>
+    </form>
+  </details>
+  {% else %}
+  <form method="post" action="/console/calllists/{{ call_list.id }}/delete" class="inline"
+        onsubmit="return confirm('Delete this call list? Only the saved filter goes; no lead changes.')">
+    {{ csrf_field(csrf) }}<button class="btn btn-sm btn-ghost" type="submit">{{ icon("x") }} Delete call list</button>
+  </form>
+  {% endif %}
 </div>
 
-{% if not call_list %}
-<details class="card save-list">
-  <summary>{{ icon("phone") }} Save these filters as a call list</summary>
-  <form method="post" action="/console/calllists" class="controls">
-    {{ csrf_field(csrf) }}
-    {% for key in ("run", "market", "pain", "status", "segment") %}<input type="hidden" name="{{ key }}" value="{{ saved[key]|join(',') }}">{% endfor %}
-    <input type="hidden" name="owner" value="{{ saved.owner }}">
-    {% if saved.excluded %}<input type="hidden" name="excluded" value="1">{% endif %}
-    {% if saved.earlier %}<input type="hidden" name="earlier" value="1">{% endif %}
-    <label class="sr-only" for="cl-name">Call list name</label>
-    <input id="cl-name" name="name" type="text" class="input input-sm" required maxlength="80" placeholder="e.g. Pueblo, phone pain">
-    <span class="muted text-sm">{{ describe }}</span>
-    <button class="btn btn-sm btn-primary" type="submit">Save call list</button>
-  </form>
-</details>
-{% else %}
-<form method="post" action="/console/calllists/{{ call_list.id }}/delete" class="inline"
-      onsubmit="return confirm('Delete this call list? Only the saved filter goes; no lead changes.')">
-  {{ csrf_field(csrf) }}<button class="btn btn-sm btn-ghost" type="submit">{{ icon("x") }} Delete call list</button>
-</form>
-{% endif %}
+<div class="windows" aria-label="Owner">
+  <span>Owner</span>
+  {% for label, link, on in owner_links %}<a href="{{ link }}"{% if on %} class="on" aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+  {% for label, link in chips %}<a class="chip-x" href="{{ link }}" aria-label="Remove filter: {{ label }}">{{ label }} {{ icon("x") }}</a>{% endfor %}
+  {% if chips|length > 1 %}<a href="{{ clear_href }}">Clear filters</a>{% endif %}
+  <span class="ml-auto">{{ rows|length }} of {{ total }}</span>
+</div>
 
 {% if view == "table" %}
 <div class="tabs-row" role="tablist">
@@ -121,10 +106,12 @@
   {% endfor %}
 </div>
 
-{#- Bulk: tick rows, then set one status or owner on all of them. -#}
-<form id="assign" method="post" action="/console/leads/assign" class="toolbar bulk" onsubmit="return statusConfirm(this)">
+{#- Tick rows, then set one status or owner on all of them. The bar only
+    appears once something is ticked. -#}
+<form id="bulkbar" method="post" action="/console/leads/assign" class="bulkbar"
+      onsubmit="return this.status.value !== 'do_not_contact' || confirm('Mark every ticked lead Do not contact? This suppresses them for good. There is no undo here.')">
   {{ csrf_field(csrf) }}
-  <span class="muted text-sm">Ticked leads:</span>
+  <span class="muted" id="bulk-count">0 selected</span>
   <select name="status" class="select select-sm" aria-label="Set status on ticked leads">
     <option value="">Status unchanged</option>
     {% for k, label in statuses %}<option value="{{ k }}">{{ label }}</option>{% endfor %}
@@ -136,33 +123,36 @@
     <option value="{{ unowned }}">Nobody</option>
   </select>
   {% endif %}
-  <button class="btn btn-sm" type="submit">Apply</button>
+  <button class="btn btn-sm btn-primary" type="submit">Apply</button>
 </form>
 
+<div class="rowcards">
 {% call table_wrap() %}
-<thead><tr><th><input type="checkbox" class="checkbox checkbox-sm" aria-label="Tick every row" onclick="document.querySelectorAll('input[form=assign][name=ids]').forEach(function(c){c.checked=this.checked}.bind(this))"></th>
-<th data-sort="lead">Lead</th><th>Pain</th><th data-sort="score">Score</th><th>Status</th><th>Owner</th>
-<th data-sort="last">Last contact</th><th>Next step</th></tr></thead>
+<thead><tr><th class="pick"><input type="checkbox" id="pick-all" class="checkbox checkbox-primary checkbox-sm" aria-label="Tick every row"></th>
+<th data-sort="lead">Lead</th><th>Call</th><th>Pain</th><th>Status</th><th>Owner</th>
+<th data-sort="last">Last contact</th><th>Next step</th><th data-sort="score">Score</th></tr></thead>
 <tbody>
 {% for r in rows %}
 <tr{% if r.attention %} class="attention"{% endif %} data-sort_lead="{{ r.name|lower }}" data-sort_last="{{ r.sort_last.isoformat() }}" data-sort_score="{{ r.total if r.total is not none else -1 }}">
-<td><input type="checkbox" form="assign" name="ids" value="{{ r.prospect_id }}" class="checkbox checkbox-sm" aria-label="Tick {{ r.name }}"></td>
-<td>{% if r.audit_id %}<a href="/console/audits/{{ r.audit_id }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}
-  <div class="muted text-sm">{{ r.market or r.city }}{% if r.market and r.city and r.city != r.market %} ({{ r.city }}){% endif %}{% if r.phone %} &middot; <a class="whitespace-nowrap" href="tel:{{ r.phone }}">{{ r.phone }}</a>{% endif %}</div>
-  {% if not r.gated_in %}<div class="muted text-sm">Gate excluded</div>{% endif %}</td>
-<td class="rowact">{{ pain_form(r) }}</td>
-<td class="num">{{ r.total if r.total is not none else "" }}{% if r.segment %}<div class="muted text-sm">{{ r.segment }}</div>{% endif %}</td>
-<td class="rowact">{{ status_form(r) }}
-  <div class="text-sm">{{ pill(r.email_pill, "Email: " ~ r.email_label) }}{% if r.email_detail %} <span class="muted">{{ r.email_detail }}</span>{% endif %}</div>
-  {% if r.reply %}<div>{{ pill(r.reply.kind, r.reply.label) }} <span class="muted text-sm">{{ r.reply.when }}</span>{% if r.reply.excerpt %}<div class="excerpt">&ldquo;{{ r.reply.excerpt }}&rdquo;</div>{% endif %}</div>{% endif %}</td>
-<td class="rowact">{{ owner_form(r) }}</td>
-<td>{% if r.last %}{{ lead_meta(r) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
-<td>{% if r.next %}<span class="nextstep{{ ' attention' if r.attention else '' }}">{{ r.next }}</span>{% endif %}</td>
+<td class="pick"><input type="checkbox" form="bulkbar" name="ids" value="{{ r.prospect_id }}" class="checkbox checkbox-primary checkbox-sm pick-row" aria-label="Tick {{ r.name }}"></td>
+<td class="c-lead">{{ lead_name(r) }}
+  <div class="muted text-sm">{{ r.city or r.market }}{% if r.market and r.city and r.city != r.market %} ({{ r.market }}){% endif %}{% if not r.gated_in %} &middot; Gate excluded{% endif %}</div>
+  {% if r.note %}<div class="excerpt">{{ r.note }}</div>{% endif %}</td>
+<td class="c-call">{{ call_button(r) }}</td>
+<td class="c-pain">{{ pain_pill_for(r) }}</td>
+<td class="c-status">{{ pill(r.status_pill, r.status_label) }}{% if r.callback_label %} <span class="muted text-sm whitespace-nowrap">back {{ r.callback_label }}</span>{% endif %}
+  {% if r.reply %}<div>{{ pill(r.reply.kind, r.reply.label) }} <span class="muted text-sm">{{ r.reply.when }}</span></div>
+  {% elif r.email != "not_contacted" %}<div class="muted text-sm">Email: {{ r.email_label|lower }}</div>{% endif %}</td>
+<td class="c-owner">{% if r.owner %}{{ r.owner }}{% else %}<span class="muted">Nobody</span>{% endif %}</td>
+<td class="c-last">{% if r.last %}{{ lead_meta(r) }}{% else %}<span class="muted">Never</span>{% endif %}</td>
+<td class="c-next">{% if r.next %}<span class="nextstep{{ ' attention' if r.attention else '' }}">{{ r.next }}</span>{% endif %}</td>
+<td class="num c-score">{{ r.total if r.total is not none else "" }}{% if r.segment %}<div class="muted text-sm whitespace-nowrap">{{ r.segment }}</div>{% endif %}</td>
 </tr>
 {% else %}
-{{ empty_row(8, "Nothing matches these filters." if (f.q or not f.empty) else "No leads yet. Run a city from the Overview and they land here, or tick Include earlier sweeps.") }}
+{{ empty_row(9, "Nothing matches these filters." if (f.q or not f.empty) else "No leads yet. Run a city and its leads land here, or tick Include earlier sweeps under Filters.") }}
 {% endfor %}
 </tbody>{% endcall %}
+</div>
 
 {% else %}
 <div class="board" aria-label="Leads by status">
@@ -171,11 +161,11 @@
     <header class="board-head">{{ pill(col.pill, col.label) }}<span class="muted text-sm">{{ col.rows|length }}</span></header>
     {% for r in col.rows %}
     <article class="lead-card{{ ' attention' if r.attention else '' }}">
-      {% if r.audit_id %}<a class="name" href="/console/audits/{{ r.audit_id }}">{{ r.name }}</a>{% else %}<span class="name">{{ r.name }}</span>{% endif %}
-      <div class="muted text-sm">{{ r.market or r.city }}{% if r.pain_label %} &middot; {{ r.pain_label }}{% endif %}{% if r.owner %} &middot; {{ r.owner }}{% endif %}</div>
-      {% if r.last or r.reply %}<div class="card-meta">{{ lead_meta(r) }}{% if r.reply %}{{ pill(r.reply.kind, r.reply.label) }}{% endif %}</div>{% endif %}
+      <span class="name">{{ lead_name(r) }}</span>
+      <div class="muted text-sm">{{ r.city or r.market }}{% if r.owner %} &middot; {{ r.owner }}{% endif %}{% if r.callback_label %} &middot; back {{ r.callback_label }}{% endif %}</div>
+      <div class="card-meta">{{ pain_pill_for(r) }}{{ lead_meta(r) }}{% if r.reply %}{{ pill(r.reply.kind, r.reply.label) }}{% endif %}</div>
       {% if r.next %}<div class="nextstep{{ ' attention' if r.attention else '' }}">{{ r.next }}</div>{% endif %}
-      {{ status_form(r) }}
+      {{ call_button(r, block=true) }}
     </article>
     {% else %}
     <p class="muted text-sm board-empty">None</p>
@@ -185,5 +175,10 @@
 </div>
 {% endif %}
 
-{{ status_confirm(stops_email) }}
+<dialog class="modal" id="work" aria-labelledby="work-title">
+  <div class="modal-box wide work-box" id="work-body"></div>
+  {{ modal_backdrop() }}
+</dialog>
+{{ work_panel() }}
+{{ bulk_select() }}
 {% endblock %}

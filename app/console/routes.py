@@ -30,7 +30,7 @@ import re
 from typing import Any, Mapping
 from urllib.parse import parse_qsl, urlencode, urlparse
 
-from fastapi import APIRouter, File, Form, Request, Response, UploadFile
+from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from app import findings_edit, jobs
@@ -575,6 +575,132 @@ def _apply_status(prospect_id: str, status: str) -> str:
                 store.save_sequence(closed)
                 said += " Follow-up emails stopped."
     return said
+
+
+_ID = re.compile(r"^[A-Za-z0-9_\-]{1,200}$")
+
+
+@router.get("/leads/{prospect_id}/panel")
+async def lead_panel(prospect_id: str, request: Request,
+                     after: str = Query("", alias="next")) -> Response:
+    """The call panel for one lead, as a fragment the list page drops into its
+    dialog: who to call, what to say, what happened so far, and the form that
+    records the outcome. Read on demand, so the list itself stays light."""
+    from app.console import callnotes, leads
+
+    def load() -> Any:
+        prospect = store.get_prospect(prospect_id)
+        if prospect is None:
+            return None
+        deal = _soft(store.get_deal, None, prospect_id) or {}
+        sequence = _soft(store.get_sequence, None, prospect_id)
+        touches = _soft(store.touches_for, [], prospect_id) or []
+        replies = _soft(store.replies_for, [], prospect_id) or []
+        audits = _soft(store.audits_for_prospect, [], prospect_id) or []
+        row = leads.one(prospect_id, prospect=prospect, audits=audits, sequence=sequence,
+                        touches=touches, replies=replies, deal=deal)
+        audit = next((a for a in audits if a.get("audit_id") == row["audit_id"]), None) or {}
+        checks, definitions, findings = [], {}, None
+        if audit:
+            checks = _soft(store.audit_checks, [], row["audit_id"]) or []
+            definitions = {d["code"]: d for d in (_soft(store.all_check_defs, []) or [])}
+            findings = _soft(store.get_draft_findings, None, row["audit_id"])
+        notes = callnotes.build(prospect=prospect, audit=audit, checks=checks, definitions=definitions,
+                                findings_doc=findings, touches=touches, replies=replies,
+                                report_url=_report_url(request, audit.get("report_slug")))
+        reasons = callnotes.pain_reasons(row["pain"], checks, has_website=bool(prospect.get("website_url")))
+        return row, notes, reasons, leads.history(touches, replies, deal)
+
+    loaded = await asyncio.to_thread(load)
+    if loaded is None:
+        return Response(status_code=404, content="no such lead")
+    row, notes, reasons, history = loaded
+    return _page(views.render_panel(row=row, notes=notes, reasons=reasons, history=history,
+                                    operators=get_config().operators,
+                                    next_id=after if _ID.match(after or "") else "",
+                                    csrf=csrf_token(request)))
+
+
+def _reopen(back: str, prospect_id: str) -> str:
+    """The list the operator was on, set to open the panel on another lead."""
+    parsed = urlparse(back)
+    query = [(k, v) for k, v in parse_qsl(parsed.query) if k != "open"]
+    if prospect_id:
+        query.append(("open", prospect_id))
+    return parsed.path + (f"?{urlencode(query)}" if query else "")
+
+
+@router.post("/leads/{prospect_id}/outcome")
+async def record_outcome(prospect_id: str, request: Request) -> Response:
+    """What happened on a call, in one go: the status, a callback day, a note,
+    and who owns the lead. Same side effects as setting each by hand. Sends
+    nothing and places no call; the call itself happened in Quo."""
+    from datetime import date
+
+    from app import painpoint
+    from app.console import leads
+
+    form = await request.form()
+    if not check_csrf(request, form.get("csrf")):
+        return Response(status_code=403, content="stale form, reload the page")
+    back = _reopen(_back(request, "/console/leads"), "")
+    status = str(form.get("status") or "")
+    owner = str(form.get("owner") or "")
+    pain = str(form.get("pain") or "")
+    note = " ".join(str(form.get("note") or "").split())[:1000]
+    callback_raw = str(form.get("callback_on") or "").strip()
+    go_next = str(form.get("go") or "") == "next"
+    next_id = str(form.get("next") or "")
+    next_id = next_id if _ID.match(next_id) else ""
+
+    if status and status not in leads.BY_KEY:
+        return _redirect(_with_notice(back, "lead_rejected", f"Not a status: {status}"))
+    if owner and owner != leads.UNOWNED and owner not in get_config().operators:
+        return _redirect(_with_notice(back, "lead_rejected", f"Not an operator: {owner}"))
+    if pain and pain != "auto" and pain not in painpoint.LABELS:
+        return _redirect(_with_notice(back, "lead_rejected", f"Not a pain point: {pain}"))
+    callback_on = ""
+    if callback_raw:
+        try:
+            callback_on = date.fromisoformat(callback_raw).isoformat()
+        except ValueError:
+            return _redirect(_with_notice(back, "lead_rejected", "That callback day is not a date."))
+
+    def apply() -> str | None:
+        prospect = store.get_prospect(prospect_id)
+        if prospect is None:
+            return None
+        deal = store.get_deal(prospect_id) or {}
+        # Rule 3: nothing more is recorded against a suppressed lead from here.
+        if prospect.get("suppressed"):
+            return "!This lead is marked Do not contact. Nothing was changed."
+        said = []
+        if status:
+            said.append(_apply_status(prospect_id, status))
+            # A callback keeps its day; any other status drops one left over.
+            store.set_deal(prospect_id, callback_on=(callback_on or None) if status == "callback" else None)
+            if status == "callback" and callback_on:
+                said.append(f"Call back {date.fromisoformat(callback_on).strftime('%b %d')}.")
+        current_owner = str(deal.get("owner") or "")
+        wanted_owner = "" if owner == leads.UNOWNED else owner
+        if owner and wanted_owner != current_owner:
+            store.set_deal(prospect_id, owner=wanted_owner or None)
+        if pain:
+            wanted = None if pain == "auto" else pain
+            if wanted != (deal.get("pain_override") or None):
+                store.set_deal(prospect_id, pain_override=wanted)
+        if note:
+            store.add_deal_note(prospect_id, note, by=wanted_owner or current_owner)
+            said.append("Note saved.")
+        return " ".join(said) or "Nothing changed."
+
+    detail = await asyncio.to_thread(apply)
+    if detail is None:
+        return Response(status_code=404, content="no such lead")
+    if detail.startswith("!"):
+        return _redirect(_with_notice(back, "lead_rejected", detail[1:]))
+    target = _reopen(back, next_id) if go_next and next_id else back
+    return _redirect(_with_notice(target, "lead_set", detail))
 
 
 @router.post("/leads/{prospect_id}/status")

@@ -1,0 +1,116 @@
+{% from "_components.html" import pill, modal_close %}
+{#- The call panel: one lead, opened from a list. Who to call and what to
+    say on the left, what happened and what to record on the right. A
+    fragment; the list page owns the dialog around it. No call is placed
+    from here: the number is a tel: link, which opens Quo. -#}
+<div class="pagehead work-head">
+  <div>
+    <h2 id="work-title" class="mt-0">{{ r.name }}</h2>
+    <p class="muted work-sub">{{ r.city or r.market }}{% if r.owner %} &middot; {{ r.owner }}{% endif %}
+      &middot; {{ pill(r.status_pill, r.status_label) }}{% if r.callback_label %} <span class="text-sm">back {{ r.callback_label }}</span>{% endif %}</p>
+  </div>
+  <div class="primary">{{ modal_close() }}</div>
+</div>
+
+<div class="work-actions">
+  {% if r.suppressed %}
+  <span class="warn-line">Do not contact. This lead is suppressed, so there is no number to dial here.</span>
+  {% elif r.tel %}
+  <a class="btn btn-primary btn-lg call" href="tel:{{ r.tel }}">{{ icon("phone") }} Call {{ r.phone }}</a>
+  {% else %}
+  <span class="muted">No phone number on their Google profile.</span>
+  {% endif %}
+  {% if not r.suppressed %}<a class="btn btn-sm work-jump" href="#work-outcome">Record outcome</a>{% endif %}
+  {% if r.website %}<a class="btn btn-sm btn-ghost" href="{{ r.website }}" target="_blank" rel="noopener noreferrer">{{ icon("globe") }} Website</a>{% endif %}
+  {% if r.maps_uri %}<a class="btn btn-sm btn-ghost" href="{{ r.maps_uri }}" target="_blank" rel="noopener noreferrer">{{ icon("pin") }} Google profile</a>{% endif %}
+  {% if r.audit_id %}<a class="btn btn-sm btn-ghost" href="/console/audits/{{ r.audit_id }}">{{ icon("file") }} Full page</a>{% endif %}
+</div>
+
+<div class="work-cols">
+  <section class="notes" aria-label="What to say">
+    <h4>Why call {% if r.pain %}{{ pill(pain_pill[r.pain], pain_labels[r.pain]) }}{% else %}<span class="muted">(pain not known yet)</span>{% endif %}</h4>
+    {% if reasons %}
+    <ul>{% for line in reasons %}<li>{{ line }}</li>{% endfor %}</ul>
+    {% elif not r.audited %}
+    <p class="muted">Not audited yet, so there is nothing measured to lead with.</p>
+    {% else %}
+    <p class="muted">Nothing specific on record behind this label. Open the full page for the checks.</p>
+    {% endif %}
+    <h4>Where they stand</h4>
+    <p>{{ notes.standing }}</p>
+    {% if r.audited %}
+    <h4>The angle <span class="muted">({{ notes.who.segment }})</span></h4>
+    <ul>{% for a in notes.angle %}<li>{{ a }}</li>{% endfor %}</ul>
+    {% if notes.strengths %}
+    <h4>Open with, what is working</h4>
+    <ul>{% for s in notes.strengths %}<li><strong>{{ s.title }}.</strong> {{ s.note }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if notes.raise %}
+    <h4>Raise <span class="muted">{% if notes.raise_source == "report" %}(the report's three){% else %}(from the checks){% endif %}</span></h4>
+    <ol>{% for x in notes.raise %}<li><strong>{{ x.saw }}</strong>{% if x.means %} {{ x.means }}{% endif %}</li>{% endfor %}</ol>
+    {% endif %}
+    {% endif %}
+    <h4>The ask</h4>
+    <ul>{% for a in notes.ask %}<li>{{ a }}</li>{% endfor %}</ul>
+  </section>
+
+  <section aria-label="After the call">
+    {% if not r.suppressed %}
+    <form method="post" action="/console/leads/{{ r.prospect_id }}/outcome" class="outcome-form" data-no-guard>
+      {{ csrf_field(csrf) }}
+      <input type="hidden" name="next" value="{{ next_id }}">
+      <h4 class="mt-0" id="work-outcome">How did it go?</h4>
+      {% if r.needs_outcome %}<p class="warn-line">Quo shows a call they picked up, with no outcome recorded since.</p>{% endif %}
+      <div class="outcomes" role="radiogroup" aria-label="Outcome">
+        {% for key, label in outcomes %}
+        <input type="radio" name="status" value="{{ key }}" class="btn btn-sm" aria-label="{{ label }}">
+        {% endfor %}
+        <input type="radio" name="status" value="do_not_contact" class="btn btn-sm danger" aria-label="Do not contact"
+               data-confirm="Mark {{ r.name }} Do not contact? This suppresses them for good and stops any follow-up emails. There is no undo here.">
+      </div>
+      <div class="callback-day">
+        <label for="work-callback">Call back on</label>
+        <input id="work-callback" type="date" name="callback_on" value="{{ r.callback_on }}" class="input input-sm">
+      </div>
+      <label for="work-note">Note</label>
+      <textarea id="work-note" name="note" rows="2" maxlength="1000" class="textarea" placeholder="Who you spoke to, what they said"></textarea>
+      <div class="work-fields">
+        {% if operators %}
+        <label class="filter"><span class="muted text-sm">Owner</span>
+          <select name="owner" class="select select-sm" aria-label="Owner">
+            <option value="{{ unowned }}"{% if not r.owner %} selected{% endif %}>Nobody</option>
+            {% for o in operators %}<option value="{{ o }}"{% if o == r.owner %} selected{% endif %}>{{ o }}</option>{% endfor %}
+          </select>
+        </label>
+        {% endif %}
+        <label class="filter"><span class="muted text-sm">Pain point</span>
+          <select name="pain" class="select select-sm" aria-label="Pain point">
+            {% for k, label in pain_choices %}<option value="{{ k }}"{% if k == r.pain_choice %} selected{% endif %}>{% if k == "auto" %}Automatic{% else %}{{ label }}{% endif %}</option>{% endfor %}
+          </select>
+        </label>
+      </div>
+      <div class="controls work-save">
+        {% if next_id %}<button type="submit" name="go" value="next" class="btn btn-primary">Save and next</button>{% endif %}
+        <button type="submit" name="go" value="stay" class="btn{% if not next_id %} btn-primary{% endif %}">Save</button>
+      </div>
+      <p class="hint">{{ stops }} stop any follow-up emails. Nothing here sends or dials.</p>
+    </form>
+    {% endif %}
+
+    <h4>History</h4>
+    {% if history %}
+    <ul class="tl">
+      {% for h in history %}
+      <li{% if h.kind == "reply" %} class="reply"{% endif %}>{{ icon(h.icon) }}
+        <div class="t"><strong>{{ h.title }}</strong> <span class="muted text-sm">{{ h.when }}</span>
+          {% for line in h.lines %}<div class="text-sm">{{ line }}</div>{% endfor %}
+          {% if h.link %}<a class="text-sm" href="{{ h.link }}" target="_blank" rel="noopener noreferrer">Open in Quo</a>{% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">Nothing yet. Calls you make in Quo to this number show up here on their own.</p>
+    {% endif %}
+  </section>
+</div>
