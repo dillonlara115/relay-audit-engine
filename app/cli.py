@@ -854,7 +854,9 @@ def rescore(
                        "booked": score.booked, "total": score.total},
             "band": score.band,
             "segment": score.segment,
-            "pain_point": painpoint.safe_derive(score, painpoint.failed_codes(statuses)),
+            "pain_point": painpoint.safe_derive(
+                score, painpoint.failed_codes(statuses),
+                has_website=bool((store.get_prospect(audit.get("prospect_id") or "") or {}).get("website_url"))),
             "partial": score.partial,
             "partial_sections": list(score.partial_sections),
             "rescored_at": store.utcnow(),
@@ -868,6 +870,7 @@ def rescore(
 @app.command("backfill-leads")
 def backfill_leads(
     dry_run: bool = typer.Option(False, "--dry-run", help="Count what would change, write nothing."),
+    batch: str = typer.Option("", "--batch", help="Only this sweep's audits (a lead list's id)."),
 ) -> None:
     """Bring older data onto the master list's terms. Safe to run twice.
 
@@ -880,10 +883,15 @@ def backfill_leads(
 
     definitions = store.all_check_defs()
     pains = {"phone": 0, "website": 0, "unknown": 0}
-    for audit in store.finished_audits():
+    audits = list(store.audits_for_batch(batch)) if batch else store.finished_audits()
+    for audit in audits:
+        if not audit.get("finished_at"):
+            continue
         statuses = {c["code"]: c["status"] for c in store.audit_checks(audit["audit_id"]) if c.get("code")}
         score = compute(outcomes_from(statuses, definitions))
-        pain = painpoint.safe_derive(score, painpoint.failed_codes(statuses))
+        prospect = store.get_prospect(str(audit.get("prospect_id") or "")) or {}
+        pain = painpoint.safe_derive(score, painpoint.failed_codes(statuses),
+                                     has_website=bool(prospect.get("website_url")))
         pains[pain or "unknown"] += 1
         if not dry_run and audit.get("pain_point") != pain:
             store.update_audit(audit["audit_id"], {"pain_point": pain})

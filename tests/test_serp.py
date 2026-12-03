@@ -209,3 +209,42 @@ def test_an_unknown_state_is_dropped_rather_than_guessed():
 
     assert location_name_for("Denver", None) == "Denver,United States"
     assert location_name_for("Denver", "XX") == "Denver,United States"
+
+
+def test_a_town_the_provider_does_not_know_is_searched_from_its_state(monkeypatch):
+    """Measured on a Trinidad, CO run: the provider rejects small towns by
+    name with task 40501, which skipped F8, F9 and F12 for every roofer in it.
+    The fallback searches from the state; the query still names the town."""
+    import asyncio
+
+    import app.tools.serp as serp
+
+    asked = []
+
+    async def fake_look_up(query, *, location_name, domain, client=None, fresh=False, **kw):
+        asked.append((query, location_name))
+        if location_name.startswith("Trinidad"):
+            return SerpLook(ok=False, query=query, location_name=location_name,
+                            error="task 40501: Invalid Field: 'location_name'.")
+        return SerpLook(ok=True, query=query, location_name=location_name, map_pack_rank=2)
+
+    monkeypatch.setattr(serp, "look_up", fake_look_up)
+    facts = asyncio.run(serp.look_up_prospect(website_url="https://acme.com", city="Trinidad", state="CO"))
+    assert facts.ok and facts.map_pack_rank == 2
+    assert ("roofer Trinidad", "Colorado,United States") in asked
+
+
+def test_other_failures_do_not_trigger_the_state_fallback(monkeypatch):
+    import asyncio
+
+    import app.tools.serp as serp
+
+    asked = []
+
+    async def fake_look_up(query, *, location_name, **kw):
+        asked.append(location_name)
+        return SerpLook(ok=False, query=query, location_name=location_name, error="DataForSEO returned 500")
+
+    monkeypatch.setattr(serp, "look_up", fake_look_up)
+    facts = asyncio.run(serp.look_up_prospect(website_url="https://acme.com", city="Pueblo", state="CO"))
+    assert not facts.ok and set(asked) == {"Pueblo,Colorado,United States"}

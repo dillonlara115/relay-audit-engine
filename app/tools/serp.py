@@ -248,6 +248,11 @@ async def look_up(query: str, *, location_name: str, domain: str,
     return look
 
 
+def _bad_location(look: SerpLook) -> bool:
+    """The provider's "Invalid Field: 'location_name'" (task 40501)."""
+    return not look.ok and "40501" in str(look.error or "")
+
+
 async def look_up_prospect(*, website_url: str | None, city: str,
                            state: str | None = None,
                            client: httpx.AsyncClient | None = None,
@@ -278,6 +283,23 @@ async def look_up_prospect(*, website_url: str | None, city: str,
     finally:
         if owned:
             await http_client.aclose()
+
+    # The provider names only larger places. A small town ("Trinidad,
+    # Colorado") is a rejected task, which skipped the search checks for every
+    # roofer in it. Search from the state instead: the query still names the
+    # town, so Google still answers for it. The look records where it searched.
+    state_name = US_STATES.get((state or "").strip().upper())
+    if state_name and all(_bad_location(look) for look in looks):
+        fallback = f"{state_name},United States"
+        http_client = client or httpx.AsyncClient(timeout=httpx.Timeout(DEFAULT_TIMEOUT))
+        try:
+            looks = tuple(await asyncio.gather(*(
+                look_up(q, location_name=fallback, domain=domain, client=http_client, fresh=fresh)
+                for q in queries
+            )))
+        finally:
+            if client is None:
+                await http_client.aclose()
 
     usable = [look for look in looks if look.ok]
     if not usable:

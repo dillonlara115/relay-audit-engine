@@ -14,7 +14,7 @@ def test_a_person_overrides_the_rule():
 
 
 def test_safe_derive_never_raises(monkeypatch):
-    def boom(score, failed):
+    def boom(score, failed, **kw):
         raise ZeroDivisionError
 
     monkeypatch.setattr(painpoint, "derive", boom)
@@ -67,6 +67,24 @@ def test_a_tie_goes_to_the_phone():
     assert painpoint.derive(_score(0.5, 0.5, 0.5), frozenset()) == painpoint.PHONE
 
 
-def test_a_partial_audit_says_nothing():
+def test_a_partial_booked_section_says_nothing():
     score = _score(0.9, 0.9, 0.2, unmeasured_booked=True)
     assert score.partial and painpoint.derive(score, frozenset()) is None
+
+
+def test_a_partial_site_section_is_left_out_not_the_whole_audit():
+    """Measured on a Trinidad run: the search checks skipped, Found went
+    partial, and every lead read as not known though Booked was measured."""
+    out = []
+    for i in range(10):
+        out.append(CheckOutcome(code=f"F{i}", section="found", status="skipped" if i < 5 else "pass", points=3))
+        out.append(CheckOutcome(code=f"C{i}", section="chosen", status="pass" if i < 8 else "fail", points=3))
+        out.append(CheckOutcome(code=f"B{i}", section="booked", status="pass" if i < 3 else "fail", points=3))
+    score = compute(out)
+    assert score.sections["found"].partial and not score.sections["booked"].partial
+    assert painpoint.derive(score, frozenset()) == painpoint.PHONE, "Booked 0.3 against Chosen 0.8"
+
+
+def test_no_website_is_a_website_pain_even_with_nothing_measured():
+    score = _score(0.0, 0.0, 0.0, unmeasured_booked=True)
+    assert painpoint.derive(score, frozenset(), has_website=False) == painpoint.WEBSITE

@@ -34,39 +34,41 @@ CHOICES: tuple[tuple[str, str], ...] = (("auto", "Automatic"), (PHONE, LABELS[PH
 PHONE_CHECKS = frozenset({"B1", "B3", "B7"})
 
 
-def derive(score: Score, failed: frozenset[str]) -> str | None:
+def derive(score: Score, failed: frozenset[str], *, has_website: bool = True) -> str | None:
     """PHONE, WEBSITE, or None when the audit cannot honestly say.
 
-    score.normalized(name) / score.sections[name].nominal puts Found ("found",
-    out of 30), Chosen ("chosen", 30) and Booked ("booked", 40) on one 0..1
-    scale. score.partial is True when too much went unmeasured to segment.
-    `failed` holds the codes of checks that ran and failed, e.g. {"B3", "C2"}.
+    Each section is read on one 0..1 scale (normalized over nominal), and only
+    when that section was measured well enough to trust: a partial section is
+    left out of the comparison rather than guessed at. `failed` holds the codes
+    of checks that ran and failed, e.g. {"B3", "C2"}.
     """
-    if score.partial:
-        return None  # too much unmeasured to say which half leaks
+    # No website on the Google profile: the plainest website pain there is,
+    # and the reason nothing else on the site could be measured.
+    if not has_website:
+        return WEBSITE
+    # Every way to reach them without a callback failed: the phone pitch,
+    # whatever the site scores.
+    if PHONE_CHECKS <= failed:
+        return PHONE
 
     def share(name: str) -> float | None:
         section = score.sections.get(name)
-        if section is None or section.available <= 0 or section.nominal <= 0:
+        if section is None or section.partial or section.available <= 0 or section.nominal <= 0:
             return None
         return section.normalized / section.nominal
 
     booked = share("booked")
     site = [s for s in (share("found"), share("chosen")) if s is not None]
     if booked is None or not site:
-        return None
-    # Every way to reach them without a callback failed: that is the phone
-    # pitch whatever the site scores.
-    if PHONE_CHECKS <= failed:
-        return PHONE
-    # Otherwise the weaker half. A tie goes to the phone, the quicker fix.
+        return None  # too little measured on one side to say which leaks
+    # The weaker half. A tie goes to the phone, the quicker fix.
     return PHONE if booked <= min(site) else WEBSITE
 
 
-def safe_derive(score: Score, failed: frozenset[str]) -> str | None:
+def safe_derive(score: Score, failed: frozenset[str], *, has_website: bool = True) -> str | None:
     """derive(), but an audit never fails over a call-list label."""
     try:
-        return derive(score, failed)
+        return derive(score, failed, has_website=has_website)
     except Exception:  # noqa: BLE001 - a label is additive, never fatal
         return None
 

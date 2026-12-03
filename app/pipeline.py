@@ -579,7 +579,8 @@ async def persist_audit(
             "segment": score.segment,
             # The call-list bucket. Internal; see app/painpoint.py.
             "pain_point": painpoint.safe_derive(
-                score, frozenset(c for c, r in results.items() if r.status == FAIL)),
+                score, frozenset(c for c, r in results.items() if r.status == FAIL),
+                has_website=bool(prospect.get("website_url"))),
             "partial": score.partial,
             "partial_sections": list(score.partial_sections),
             "crawl_error": crawl_error,
