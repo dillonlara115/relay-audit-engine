@@ -160,7 +160,9 @@ segment logic, or the Google Cloud proof shots.
 
 ## Cost control
 
-`gemini-3.5-flash` for every call. Min instances 0, max 2 on both services. Budget
+`gemini-3.8-flash` for every call (amended Dec 2, 2026; it read `gemini-3.5-flash`
+before). Stay on the Flash tier unless a test against real audits says otherwise.
+Min instances 0, max 2 on both services. Budget
 alert at $50. Protect the public Cloud Run URLs, since an open endpoint that triggers
 crawls and model calls is a credit drain. Scale to zero after the demo is recorded.
 

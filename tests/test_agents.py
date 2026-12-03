@@ -58,7 +58,7 @@ def test_the_coordinator_carries_the_six_tools(monkeypatch):
 
 
 def test_building_the_coordinator_points_adk_at_the_model_endpoint(monkeypatch):
-    """gemini-3.5-flash serves from the global endpoint only, and ADK reads the
+    """The Flash models serve from the global endpoint, and ADK reads the
     location from the environment. Building the coordinator must repoint it."""
     import os
 

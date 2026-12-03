@@ -68,10 +68,10 @@ class Config:
     use_vertexai: bool = field(default_factory=lambda: _bool("GOOGLE_GENAI_USE_VERTEXAI", True))
     project: str = field(default_factory=lambda: _str("GOOGLE_CLOUD_PROJECT"))
     location: str = field(default_factory=lambda: _str("GOOGLE_CLOUD_LOCATION", "us-central1"))
-    # gemini-3.5-flash is served from the global endpoint only. Keep this
+    # The Gemini Flash models are served from the global endpoint. Keep this
     # separate from `location`, which is where Firestore, GCS and Cloud Run live.
     model_location: str = field(default_factory=lambda: _str("VERTEX_MODEL_LOCATION", "global"))
-    gemini_model: str = field(default_factory=lambda: _str("GEMINI_MODEL", "gemini-3.5-flash"))
+    gemini_model: str = field(default_factory=lambda: _str("GEMINI_MODEL", "gemini-3.8-flash"))
     google_api_key: str = field(default_factory=lambda: _str("GOOGLE_API_KEY"))
 
     # Firestore

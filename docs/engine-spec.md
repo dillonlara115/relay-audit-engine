@@ -62,7 +62,7 @@ with an API key. Both satisfy the rules.
       │  Google Cloud project                              │
       │                                                    │
       │   agent service (Cloud Run, Python, ADK)           │
-      │     ├── Vertex AI            gemini-3.5-flash      │
+      │     ├── Vertex AI            gemini-3.8-flash      │
       │     ├── Firestore            prospects, audits     │
       │     ├── Cloud Storage        evidence              │
       │     ├── Pub/Sub              batch fan-out         │
@@ -377,7 +377,7 @@ Full plan, including the sending phase and the decisions behind it:
 GOOGLE_GENAI_USE_VERTEXAI=TRUE
 GOOGLE_CLOUD_PROJECT=
 GOOGLE_CLOUD_LOCATION=us-central1
-GEMINI_MODEL=gemini-3.5-flash
+GEMINI_MODEL=gemini-3.8-flash
 GOOGLE_API_KEY=              # only when USE_VERTEXAI=FALSE
 
 RENDERER_URL=

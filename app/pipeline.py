@@ -426,7 +426,9 @@ async def _look_up_serp(prospect: Mapping[str, Any], market: Any) -> Any:
         return await look_up_prospect(
             website_url=prospect.get("website_url"),
             city=str(prospect.get("city") or ""),
-            state=getattr(market, "state", None),
+            # A re-audit resolves the market from the town alone, which has
+            # no state; the prospect's own Google address does.
+            state=getattr(market, "state", None) or prospect.get("state"),
         )
     except Exception as exc:  # noqa: BLE001 - a provider fault skips its checks
         from app.tools.serp import SerpFacts

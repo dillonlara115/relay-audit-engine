@@ -62,7 +62,7 @@ outreach action, and the rest): [`CLAUDE.md`](CLAUDE.md).
       │  Google Cloud project                                   │
       │                                                          │
       │   audit-worker (Cloud Run, Python, FastAPI + ADK)        │
-      │     ├── Vertex AI          gemini-3.5-flash              │
+      │     ├── Vertex AI          gemini-3.8-flash              │
       │     ├── Firestore          prospects, audits, jobs       │
       │     ├── Cloud Storage      evidence (screenshots)        │
       │     ├── Pub/Sub            audit + job fan-out           │
@@ -278,7 +278,7 @@ gcloud auth application-default login   # Vertex AI and Firestore read this
 cp .env.example .env   # fill in project id, the API keys above, and the secret values
 ```
 
-`gemini-3.5-flash` is served from the **global** Vertex endpoint only and 404s on a
+The Flash models (`gemini-3.8-flash` today) are served from the **global** Vertex endpoint and 404 on a
 regional one (`us-central1`, where Firestore and Cloud Run live). That is why
 `.env` carries both `GOOGLE_CLOUD_LOCATION` and a separate `VERTEX_MODEL_LOCATION`
 — do not collapse them into one variable.
@@ -368,7 +368,7 @@ gcloud run deploy audit-worker --source . --region "$REGION" \
   --service-account relay-worker@$PROJECT_ID.iam.gserviceaccount.com \
   --memory 1Gi --cpu 1 --min-instances 0 --max-instances 3 --concurrency 2 --timeout 900 \
   --allow-unauthenticated \
-  --set-env-vars "GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=$REGION,VERTEX_MODEL_LOCATION=global,GEMINI_MODEL=gemini-3.5-flash,RENDERER_URL=$RENDERER_URL,PUBSUB_AUDIT_TOPIC=run-audit,PUBSUB_JOB_TOPIC=run-job,GCS_EVIDENCE_BUCKET=$PROJECT_ID-evidence,PUBLIC_REPORT_HOST=reports.relayforroofers.com" \
+  --set-env-vars "GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=$REGION,VERTEX_MODEL_LOCATION=global,GEMINI_MODEL=gemini-3.8-flash,RENDERER_URL=$RENDERER_URL,PUBSUB_AUDIT_TOPIC=run-audit,PUBSUB_JOB_TOPIC=run-job,GCS_EVIDENCE_BUCKET=$PROJECT_ID-evidence,PUBLIC_REPORT_HOST=reports.relayforroofers.com" \
   --set-secrets "GOOGLE_PLACES_API_KEY=places-api-key:latest,PAGESPEED_API_KEY=places-api-key:latest,RENDERER_SHARED_SECRET=renderer-shared-secret:latest,WORKER_SHARED_SECRET=worker-shared-secret:latest,REPORT_IP_SALT=report-ip-salt:latest,CONSOLE_PASSWORD=console-password:latest,DATAFORSEO_LOGIN=dataforseo-login:latest,DATAFORSEO_PASSWORD=dataforseo-password:latest"
 
 WORKER_URL=$(gcloud run services describe audit-worker --region "$REGION" --format='value(status.url)')

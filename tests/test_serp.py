@@ -248,3 +248,31 @@ def test_other_failures_do_not_trigger_the_state_fallback(monkeypatch):
     monkeypatch.setattr(serp, "look_up", fake_look_up)
     facts = asyncio.run(serp.look_up_prospect(website_url="https://acme.com", city="Pueblo", state="CO"))
     assert not facts.ok and set(asked) == {"Pueblo,Colorado,United States"}
+
+
+def test_a_reaudit_without_a_market_state_searches_with_the_prospects_own(monkeypatch):
+    """A re-audit resolves its market from the town alone ("Trinidad"), which
+    carries no state, so the fallback had nowhere to search from."""
+    import asyncio
+
+    import app.pipeline as pipeline
+    import app.tools.serp as serp
+    from app.markets import resolve_market
+
+    seen = {}
+
+    async def fake(**kw):
+        seen.update(kw)
+        return SerpFacts(ok=True)
+
+    monkeypatch.setattr(serp, "look_up_prospect", fake)
+    monkeypatch.setenv("DATAFORSEO_LOGIN", "x")
+    monkeypatch.setenv("DATAFORSEO_PASSWORD", "y")
+    from app.config import get_config
+    get_config.cache_clear()
+    try:
+        asyncio.run(pipeline._look_up_serp({"website_url": "https://a.com", "city": "Trinidad", "state": "CO"},
+                                           resolve_market("Trinidad")))
+    finally:
+        get_config.cache_clear()
+    assert seen["state"] == "CO"
