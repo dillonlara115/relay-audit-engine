@@ -296,7 +296,8 @@ def job(monkeypatch, env):
     monkeypatch.setattr(store, "load_suppressions", lambda: {})
     monkeypatch.setattr(store, "suppression_hit", lambda rules, **k: None)
     monkeypatch.setattr(store, "add_deal_note", lambda pid, text, by="": w["notes"].append(text))
-    monkeypatch.setattr(store, "all_check_defs", lambda: [])
+    monkeypatch.setattr(store, "all_check_defs", lambda: [{"code": k, **v} for k, v in DEFS.items()])
+    monkeypatch.setattr(store, "audit_checks", lambda aid: CHECKS)
     monkeypatch.setattr(selfserve, "recent_audit", lambda pid, **k: None)
 
     class Outcome:
@@ -317,7 +318,8 @@ def test_the_job_audits_then_emails_the_requester_their_link_once(job):
     out = asyncio.run(selfserve.run(RID))
     assert out["audit_id"] == "a-new" and job["req"]["status"] == "done" and job["audited"] == 1
     assert job["sent"] == [{"to": "owner@greatdane.example", "business": "Great Dane Roofing",
-                            "url": f"https://{HOST}/check/{RID}"}]
+                            "url": f"https://{HOST}/check/{RID}", "fixes": 2,
+                            "logo_url": f"https://{HOST}/static/relay-mark.png"}]
     assert job["req"]["emailed_at"] and job["notes"]
     assert selfserve.send_link(job["req"]) == "already emailed" and len(job["sent"]) == 1
 
@@ -391,3 +393,31 @@ def test_turnstile_fails_closed(monkeypatch, env):
     monkeypatch.setenv("TURNSTILE_SECRET", "")
     get_config.cache_clear()
     assert turnstile.verify("tok") is False
+
+
+def test_the_finished_page_shows_the_phone_screenshot_when_there_is_one(client, world, monkeypatch):
+    import app.public.routes as routes
+
+    _picking(world, status="done", place_id="p1", audit_id="a1")
+    world["prospects"]["p1"] = {"business_name": "Great Dane Roofing", "website_url": "https://greatdane.example/"}
+    monkeypatch.setattr(routes.store, "audit_checks", lambda aid: CHECKS)
+    monkeypatch.setattr(routes.store, "all_check_defs", lambda: [{"code": k, **v} for k, v in DEFS.items()])
+    monkeypatch.setattr(routes, "_screenshot", lambda aid: "https://storage.example/shot.jpg?sig=1")
+    page = client.get(f"/check/{RID}").text
+    assert 'src="https://storage.example/shot.jpg?sig=1"' in page and "What a homeowner sees first" in page
+    monkeypatch.setattr(routes, "_screenshot", lambda aid: "")
+    assert '<figure class="phone-shot">' not in client.get(f"/check/{RID}").text
+
+
+def test_the_email_is_branded_and_says_what_was_found():
+    from app.copy_rules import contains_forbidden_dash
+    from app.tools import mailer
+
+    text, html = mailer.render(business="Great Dane Roofing", url="https://x/check/1", fixes=3,
+                               logo_url="https://x/static/relay-mark.png")
+    assert "We found 3 things" in text and "https://x/check/1" in text
+    assert "#16120E" in html and "#F25C1F" in html and "RELAY" in html, "brand colours and wordmark"
+    assert 'src="https://x/static/relay-mark.png"' in html and ">See your results</a>" in html
+    assert not contains_forbidden_dash(html + text)
+    _, plain = mailer.render(business="<b>x</b>", url="https://x", fixes=None)
+    assert "<b>x</b>" not in plain, "the business name is escaped"

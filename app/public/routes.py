@@ -123,14 +123,27 @@ async def check_status(request_id: str, request: Request) -> Response:
             prospect = store.get_prospect(str(req.get("place_id") or "")) or {}
             checks = store.audit_checks(str(req["audit_id"]))
             defs = {d["code"]: d for d in store.all_check_defs()}
-            return prospect, selfserve.checklist(checks, defs)
-        prospect, content = await asyncio.to_thread(load)
+            return prospect, selfserve.checklist(checks, defs), _screenshot(str(req["audit_id"]))
+        prospect, content, shot = await asyncio.to_thread(load)
         return _page("result.html", rid=request_id, prospect=prospect, content=content,
                      emailed=bool(req.get("emailed_at")), email=req.get("email") or "",
                      link=selfserve.link_for(request_id) or f"/check/{request_id}",
-                     no_site=not prospect.get("website_url"))
+                     no_site=not prospect.get("website_url"), shot=shot)
     return _page("problem.html", 200, message=("We could not finish checking this one. Nothing was charged to you, "
                                                "and we have been told. You can start a new check."), restart=True)
+
+
+def _screenshot(audit_id: str) -> str:
+    """A short-lived link to the phone screenshot the audit took, or "".
+    Signed per page load, like the report's."""
+    from app.store import evidence as evidence_store
+
+    try:
+        rows = evidence_store.audit_evidence(audit_id)
+        path = next((r.get("gcs_path") for r in rows if r.get("kind") == "screenshot" and r.get("gcs_path")), "")
+        return evidence_store.signed_url(path) if path else ""
+    except Exception:  # noqa: BLE001 - the checklist stands without the picture
+        return ""
 
 
 def _name(req: dict[str, Any]) -> str:

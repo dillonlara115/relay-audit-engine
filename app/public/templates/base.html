@@ -46,6 +46,11 @@
   @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
   a { color: var(--orange); }
   .keep { overflow-wrap: anywhere; }
+  .phone-shot { display: flex; gap: 20px; align-items: center; margin: 22px 0 8px; }
+  .phone { flex: 0 0 auto; width: 220px; padding: 10px 8px 14px; background: var(--asphalt); border-radius: 30px; box-shadow: 0 10px 24px rgba(22,18,14,.22); }
+  .phone img { display: block; width: 100%; aspect-ratio: 9 / 18; object-fit: cover; object-position: top; border-radius: 20px; background: #fff; }
+  .phone-shot figcaption { font-size: .97rem; }
+  @media (max-width: 520px) { .phone-shot { flex-direction: column; align-items: stretch; } .phone { width: 72%; margin: 0 auto; } }
   footer { margin-top: 40px; font-size: .85rem; color: var(--ink2); }
 </style>
 {% block head %}{% endblock %}

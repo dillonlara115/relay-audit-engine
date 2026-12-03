@@ -218,9 +218,17 @@ def send_link(request: Mapping[str, Any]) -> str:
     if suppressed(str(request.get("place_id") or ""), email=email, prospect=prospect):
         store.update_self_serve(rid, {"email_skipped": "suppressed"})
         return "not emailed: on the do-not-contact list"
+    fixes = None
+    if request.get("audit_id"):
+        try:
+            defs = {d["code"]: d for d in store.all_check_defs()}
+            fixes = checklist(store.audit_checks(str(request["audit_id"])), defs)["fixes"]
+        except Exception:  # noqa: BLE001 - the email reads fine without the count
+            fixes = None
     try:
         message_id = mailer.send_report_link(to=email, business=str(prospect.get("business_name") or "your business"),
-                                             url=link_for(rid))
+                                             url=link_for(rid), fixes=fixes,
+                                             logo_url=f"{base_url()}/static/relay-mark.png" if base_url() else "")
     except Exception as exc:  # noqa: BLE001 - the page still has the link
         store.update_self_serve(rid, {"email_error": f"{type(exc).__name__}: {exc}"[:300]})
         return f"email failed: {exc}"
@@ -263,7 +271,7 @@ async def run(request_id: str, *, log: Callable[[str], None] = lambda line: None
     await asyncio.to_thread(store.update_self_serve, request_id,
                             {"status": "done", "audit_id": audit_id, "reused": bool(reused),
                              "finished_at": store.utcnow()})
-    request = {**request, "request_id": request_id, "place_id": place_id}
+    request = {**request, "request_id": request_id, "place_id": place_id, "audit_id": audit_id}
     emailed = await asyncio.to_thread(send_link, request)
     log(f"Link: {emailed}")
     try:

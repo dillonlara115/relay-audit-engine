@@ -12,6 +12,13 @@
 <p class="lede">We did not find anything holding you back on what we checked. What is working is below.</p>
 {% endif %}
 
+{% if shot %}
+<figure class="phone-shot">
+  <div class="phone"><img src="{{ shot }}" alt="Your website as it first appears on a phone"></div>
+  <figcaption><strong>What a homeowner sees first.</strong> Your site on a phone, the moment it loads, before they scroll. Captured during the check; nothing was changed.</figcaption>
+</figure>
+{% endif %}
+
 {% for s in content.sections %}
 <h2>{{ s.title }}</h2>
 <p class="muted">{{ s.lede }}</p>
