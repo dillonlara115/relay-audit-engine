@@ -248,6 +248,9 @@ def _row(pid: str, prospect: Mapping[str, Any], sequence: Mapping[str, Any] | No
         "published": published,
         "gated_in": gated_in(prospect) or audit is not None or bool(outgoing),
         "suppressed": bool(prospect.get("suppressed")),
+        # The city runs that found this prospect. Empty means an earlier
+        # sweep found it, before lead lists existed.
+        "lead_lists": [str(b) for b in prospect.get("lead_lists") or []],
         "status": status.key, "status_label": status.label, "status_pill": status.pill,
         "owner": str(deal.get("owner") or ""),
         "pain": pain or "", "pain_label": painpoint.SHORT.get(pain or "", ""),
@@ -278,7 +281,7 @@ def _order(row: Mapping[str, Any]) -> tuple:
 # One set of filters, shared by the master list's query string, a saved call
 # list, and the CSV export, so what you see is what you save and download.
 
-FILTER_KEYS = ("market", "pain", "status", "owner", "segment")
+FILTER_KEYS = ("run", "market", "pain", "status", "owner", "segment")
 UNOWNED = "none"
 
 
@@ -289,7 +292,9 @@ class Filters:
     statuses: tuple[str, ...] = ()
     owner: str = ""                 # a name, UNOWNED, or "" for anyone
     segments: tuple[str, ...] = ()
+    runs: tuple[str, ...] = ()      # city runs (lead lists), by batch id
     include_excluded: bool = False  # rows the fit gate ruled out
+    include_earlier: bool = False   # prospects only an earlier sweep found
     q: str = ""
 
     @classmethod
@@ -306,33 +311,41 @@ class Filters:
                 out += [p.strip() for p in str(v).split(",") if p.strip()]
             return tuple(dict.fromkeys(out))
 
+        def flag(key: str) -> bool:
+            return str(params.get(key) or "") in ("1", "true", "on", "True")
+
         return cls(markets=many("market"), pains=many("pain"),
                    statuses=tuple(s for s in many("status") if s in BY_KEY),
                    owner=str(params.get("owner") or "").strip(), segments=many("segment"),
-                   include_excluded=str(params.get("excluded") or "") in ("1", "true", "on", "True"),
+                   runs=many("run"), include_excluded=flag("excluded"), include_earlier=flag("earlier"),
                    q=str(params.get("q") or "").strip())
 
     def to_saved(self) -> dict[str, Any]:
         """What a call list stores. The search box is not part of a list."""
         return {"market": list(self.markets), "pain": list(self.pains),
                 "status": list(self.statuses), "owner": self.owner,
-                "segment": list(self.segments), "excluded": self.include_excluded}
+                "segment": list(self.segments), "run": list(self.runs),
+                "excluded": self.include_excluded, "earlier": self.include_earlier}
 
     def to_query(self) -> dict[str, str]:
         out = {"market": ",".join(self.markets), "pain": ",".join(self.pains),
                "status": ",".join(self.statuses), "owner": self.owner,
-               "segment": ",".join(self.segments), "excluded": "1" if self.include_excluded else "",
-               "q": self.q}
+               "segment": ",".join(self.segments), "run": ",".join(self.runs),
+               "excluded": "1" if self.include_excluded else "",
+               "earlier": "1" if self.include_earlier else "", "q": self.q}
         return {k: v for k, v in out.items() if v}
 
     @property
     def empty(self) -> bool:
         return not (self.markets or self.pains or self.statuses or self.owner
-                    or self.segments or self.include_excluded)
+                    or self.segments or self.runs or self.include_excluded or self.include_earlier)
 
-    def describe(self) -> str:
+    def describe(self, run_labels: Mapping[str, str] | None = None) -> str:
         """A plain line for a call list's subtitle."""
         parts = []
+        if self.runs:
+            labels = run_labels or {}
+            parts.append(", ".join(labels.get(r, "one city run") for r in self.runs))
         if self.markets:
             parts.append(", ".join(market_label(m) for m in self.markets))
         if self.pains:
@@ -343,6 +356,8 @@ class Filters:
             parts.append(" or ".join(self.segments))
         if self.owner:
             parts.append("Unowned" if self.owner == UNOWNED else f"Owner: {self.owner}")
+        if self.include_earlier:
+            parts.append("with earlier sweeps")
         return " · ".join(parts) or "Every lead"
 
 
@@ -351,6 +366,11 @@ def apply(rows: Sequence[Mapping[str, Any]], f: Filters) -> list[Mapping[str, An
     that status is asked for."""
     out = []
     for r in rows:
+        if f.runs:
+            if not set(f.runs) & set(r["lead_lists"]):
+                continue
+        elif not f.include_earlier and not r["lead_lists"]:
+            continue
         if not f.include_excluded and not r["gated_in"]:
             continue
         if r["status"] == "do_not_contact" and "do_not_contact" not in f.statuses:
@@ -403,11 +423,19 @@ def columns(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
              "rows": [r for r in rows if r["status"] == s.key]} for s in STATUSES]
 
 
-def options(rows: Sequence[Mapping[str, Any]], operators: Sequence[str]) -> dict[str, list[tuple[str, str]]]:
+def run_label(batch: Mapping[str, Any]) -> str:
+    """Pueblo, CO · Dec 02"""
+    when = _stamp(batch.get("created_at"))
+    return " · ".join(x for x in (str(batch.get("market") or "City run"), when) if x)
+
+
+def options(rows: Sequence[Mapping[str, Any]], operators: Sequence[str],
+            runs: Sequence[Mapping[str, Any]] = ()) -> dict[str, list[tuple[str, str]]]:
     """What each filter can pick from, out of the rows that exist."""
     markets = sorted({r["market_id"] for r in rows if r["market_id"]})
     segments = ("Leaky Bucket", "Invisible Pro", "Both Broken", "Dialed", "incomplete")
     return {
+        "run": [(str(b["batch_id"]), run_label(b)) for b in runs],
         "market": [(m, market_label(m)) for m in markets],
         "pain": [(painpoint.PHONE, painpoint.LABELS[painpoint.PHONE]),
                  (painpoint.WEBSITE, painpoint.LABELS[painpoint.WEBSITE]), ("unknown", "Not known yet")],

@@ -189,7 +189,8 @@ async def start_sweep(request: Request, market: str = Form(...),
     The sweep job queues the audits itself when it finishes; leads land on
     the master list as each audit is scored."""
     audit_limit = max(0, min(int(audit_limit), 300))
-    params: dict[str, Any] = {"market": market, "limit": max(1, min(int(limit), 300))}
+    params: dict[str, Any] = {"market": market, "limit": max(1, min(int(limit), 300)),
+                              "lead_list": True}
     if audit_limit:
         params["audit_limit"] = audit_limit
     label = f"Run {market}, audit up to {audit_limit}" if audit_limit else f"Sweep {market}"
@@ -505,10 +506,35 @@ async def leads_screen(request: Request, view: str = "table", tab: str = "") -> 
     from app.console import leads
 
     filters = leads.Filters.from_query(request.query_params)
-    rows = await asyncio.to_thread(_master_rows)
+    rows, runs = await asyncio.to_thread(lambda: (_master_rows(), _soft(store.lead_list_batches, [])))
     return _page(views.render_leads(rows, filters=filters, view=view, tab=tab,
-                                    operators=get_config().operators,
+                                    operators=get_config().operators, runs=runs,
                                     csrf=csrf_token(request), notice=_notice(request)))
+
+
+@router.get("/leadlists")
+async def lead_lists_screen(request: Request) -> Response:
+    """Every city run as its own lead list: what it found, what passed, what
+    was audited, and how the audited ones split between phone and website."""
+    from app import painpoint
+    from app.console import leads
+
+    rows, runs = await asyncio.to_thread(lambda: (_master_rows(), _soft(store.lead_list_batches, [])))
+    summaries = []
+    for b in runs:
+        bid = str(b["batch_id"])
+        mine = [r for r in rows if bid in r["lead_lists"]]
+        audited = [r for r in mine if r["audited"]]
+        summaries.append({
+            "batch_id": bid, "label": leads.run_label(b),
+            "found": len(mine), "passed": sum(1 for r in mine if r["gated_in"]),
+            "audited": len(audited),
+            "phone": sum(1 for r in audited if r["pain"] == painpoint.PHONE),
+            "website": sum(1 for r in audited if r["pain"] == painpoint.WEBSITE),
+            "unknown": sum(1 for r in audited if not r["pain"]),
+            "worked": sum(1 for r in mine if r["status"] != "new"),
+        })
+    return _page(views.render_lead_lists(summaries, csrf=csrf_token(request), notice=_notice(request)))
 
 
 @router.get("/leads/export.csv")
@@ -637,15 +663,16 @@ async def assign_leads(request: Request) -> Response:
 async def call_lists_screen(request: Request) -> Response:
     from app.console import leads
 
-    def load() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        return store.all_call_lists(), _master_rows()
+    def load() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        return store.all_call_lists(), _master_rows(), _soft(store.lead_list_batches, [])
 
-    saved, rows = await asyncio.to_thread(load)
+    saved, rows, runs = await asyncio.to_thread(load)
+    labels = {str(b["batch_id"]): leads.run_label(b) for b in runs}
     summaries = []
     for cl in saved:
         f = leads.Filters.from_query(cl.get("filters") or {})
         mine = leads.apply(rows, f)
-        summaries.append({"id": cl["id"], "name": cl.get("name") or "Untitled", "describe": f.describe(),
+        summaries.append({"id": cl["id"], "name": cl.get("name") or "Untitled", "describe": f.describe(labels),
                           "counts": leads.counts(mine), "total": len(mine)})
     return _page(views.render_call_lists(summaries, csrf=csrf_token(request), notice=_notice(request)))
 
@@ -682,13 +709,14 @@ async def call_list_screen(list_id: str, request: Request, view: str = "table",
     cl, rows = await _call_list_rows(list_id)
     if cl is None:
         return Response(status_code=404, content="no such call list")
+    runs = await asyncio.to_thread(_soft, store.lead_list_batches, [])
     saved = leads.Filters.from_query(cl.get("filters") or {})
     # The search box and an owner quick-filter narrow the saved list further.
     owner = request.query_params.get("owner") or ""
     narrowed = leads.Filters(**{**saved.__dict__, "q": request.query_params.get("q") or "",
                                 "owner": owner or saved.owner})
     return _page(views.render_leads(rows, filters=narrowed, view=view, tab=tab,
-                                    operators=get_config().operators, call_list=cl,
+                                    operators=get_config().operators, call_list=cl, runs=runs,
                                     csrf=csrf_token(request), notice=_notice(request)))
 
 

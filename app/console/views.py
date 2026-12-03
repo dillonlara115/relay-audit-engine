@@ -103,6 +103,7 @@ def css_href() -> str:
 NAV_GROUPS = [
     ("Prospecting", [("/console", "overview", "Overview", "home"),
                      ("/console/add", "add", "Add a roofer", "pin"),
+                     ("/console/leadlists", "leadlists", "Lead lists", "list"),
                      ("/console/leads", "leads", "Master list", "user"),
                      ("/console/calllists", "calllists", "Call lists", "phone"),
                      ("/console/batches", "batches", "Sweeps", "list"),
@@ -551,6 +552,8 @@ def render_job(job: Mapping[str, Any], *, csrf: str,
         followup = "sweep" if job.get("kind") == "sweep" else "batch"
         if followup == "sweep" and result.get("dispatch_job_id"):
             followup = "chained"   # a city run already queued its audits
+        elif followup == "sweep" and result.get("lead_list"):
+            followup = "lead_list"
     vm = {
         "job_id": job_id,
         "label": job.get("label") or job.get("kind") or "",
@@ -1528,6 +1531,7 @@ def render_audit(*, audit: Mapping[str, Any], prospect: Mapping[str, Any],
 
 def render_leads(rows: Sequence[Mapping[str, Any]], *, filters: Any = None, view: str = "table",
                  tab: str = "", operators: Sequence[str] = (), call_list: Mapping[str, Any] | None = None,
+                 runs: Sequence[Mapping[str, Any]] = (),
                  csrf: str, notice: tuple[str, str] | None = None) -> str:
     """The master list, or one call list over it: a table, or a board by status."""
     from urllib.parse import urlencode
@@ -1561,8 +1565,9 @@ def render_leads(rows: Sequence[Mapping[str, Any]], *, filters: Any = None, view
                    export_href=f"{base}/export.csv{href()}", base=base,
                    columns=leads.columns(shown), statuses=[(s.key, s.label) for s in leads.STATUSES],
                    stops_email=sorted(leads.STOPS_EMAIL), operators=list(operators),
-                   pain_choices=painpoint.CHOICES, options=leads.options(rows, operators),
-                   f=f, call_list=call_list, describe=f.describe(), saved=f.to_saved(),
+                   pain_choices=painpoint.CHOICES, options=leads.options(rows, operators, runs),
+                   f=f, call_list=call_list, saved=f.to_saved(),
+                   describe=f.describe({str(b["batch_id"]): leads.run_label(b) for b in runs}),
                    total=len(narrowed), unowned=leads.UNOWNED)
 
 
@@ -1572,3 +1577,10 @@ def render_call_lists(lists: Sequence[Mapping[str, Any]], *, csrf: str,
 
     return _render("calllists.html", title="Call lists", active="calllists", csrf=csrf, notice=notice,
                    lists=lists, statuses=[s for s in leads.STATUSES if s.key != "do_not_contact"])
+
+
+def render_lead_lists(runs: Sequence[Mapping[str, Any]], *, csrf: str,
+                      notice: tuple[str, str] | None = None) -> str:
+    """One row per city run: what it found, and how it split."""
+    return _render("leadlists.html", title="Lead lists", active="leadlists", csrf=csrf, notice=notice,
+                   runs=runs)

@@ -47,7 +47,7 @@ def reply(intent, when=NOW):
 
 
 PATRIOT = {"business_name": "Patriot Roofing", "city": "Pueblo", "market_id": "pueblo",
-           "gate_result": "pass", "gbp_phone": "+17195550100"}
+           "gate_result": "pass", "gbp_phone": "+17195550100", "lead_lists": ["run1"]}
 
 
 def build(*, audits=(pub(),), sequences=(), touches=(), replies=(), deals=None, prospect=None,
@@ -192,10 +192,13 @@ def _mixed():
     return build(
         audits=[pub(), pub("p2", "b2", pain_point="website", segment="Invisible Pro"), scored("p3", "c3", pain_point=None, segment=None)],
         deals={"p2": {"owner": "Sam", "status": "no_answer"}},
-        more={"p2": {"business_name": "Summit Roofing", "city": "Denver", "market_id": "denver", "gate_result": "pass"},
-              "p3": {"business_name": "Apex", "city": "Pueblo", "market_id": "pueblo", "gate_result": "review"},
+        more={"p2": {"business_name": "Summit Roofing", "city": "Denver", "market_id": "denver", "gate_result": "pass",
+                     "lead_lists": ["run2"]},
+              "p3": {"business_name": "Apex", "city": "Pueblo", "market_id": "pueblo", "gate_result": "review",
+                     "lead_lists": ["run1"]},
               "p4": {"business_name": "Gone", "city": "Pueblo", "market_id": "pueblo", "suppressed": True,
-                     "gate_result": "pass"}})
+                     "gate_result": "pass", "lead_lists": ["run1"]},
+              "p5": {"business_name": "Old Sweep Co", "city": "Pueblo", "market_id": "pueblo", "gate_result": "pass"}})
 
 
 def names(rows):
@@ -215,6 +218,19 @@ def test_filters_by_city_pain_status_owner_and_segment():
     assert names(leads.apply(rows, F(markets=("pueblo",), pains=("phone",)))) == ["Patriot Roofing"]
 
 
+def test_only_city_run_leads_show_unless_earlier_sweeps_are_asked_for():
+    rows = _mixed()
+    assert "Old Sweep Co" not in names(leads.apply(rows, leads.Filters()))
+    assert "Old Sweep Co" in names(leads.apply(rows, leads.Filters(include_earlier=True)))
+
+
+def test_a_lead_list_is_one_city_run():
+    rows = _mixed()
+    assert names(leads.apply(rows, leads.Filters(runs=("run2",)))) == ["Summit Roofing"]
+    assert names(leads.apply(rows, leads.Filters(runs=("run1",)))) == ["Apex", "Patriot Roofing"]
+    assert leads.Filters(runs=("run2",)).describe({"run2": "Denver, CO · Dec 02"}) == "Denver, CO · Dec 02"
+
+
 def test_do_not_contact_only_shows_when_asked_for():
     rows = _mixed()
     assert "Gone" not in names(leads.apply(rows, leads.Filters()))
@@ -224,18 +240,20 @@ def test_do_not_contact_only_shows_when_asked_for():
 def test_filters_round_trip_through_a_query_string_and_a_saved_list():
     from starlette.datastructures import QueryParams
 
-    f = leads.Filters.from_query(QueryParams("market=pueblo,denver&pain=phone&status=new&status=bogus&owner=Sam&excluded=1"))
+    f = leads.Filters.from_query(QueryParams(
+        "market=pueblo,denver&pain=phone&status=new&status=bogus&owner=Sam&excluded=1&run=r1&earlier=1"))
+    assert f.runs == ("r1",) and f.include_earlier
     assert (f.markets, f.pains, f.statuses, f.owner, f.include_excluded) == (
         ("pueblo", "denver"), ("phone",), ("new",), "Sam", True)
     assert leads.Filters.from_query(f.to_saved()) == f
-    assert f.describe() == "Pueblo, Denver · Phone / AI voicemail · New · Owner: Sam"
+    assert f.describe() == "one city run · Pueblo, Denver · Phone / AI voicemail · New · Owner: Sam · with earlier sweeps"
 
 
 def test_the_best_call_comes_first_within_a_status():
     rows = build(audits=[scored(), scored("p2", "b2", segment="Dialed"), scored("p3", "c3", segment="Leaky Bucket",
                                                                               scores={"booked": 5, "found": 20})],
-                 more={"p2": {"business_name": "B", "market_id": "pueblo", "gate_result": "pass"},
-                       "p3": {"business_name": "C", "market_id": "pueblo", "gate_result": "pass"}})
+                 more={"p2": {"business_name": "B", "market_id": "pueblo", "gate_result": "pass", "lead_lists": ["r"]},
+                       "p3": {"business_name": "C", "market_id": "pueblo", "gate_result": "pass", "lead_lists": ["r"]}})
     assert [r["name"] for r in rows] == ["C", "Patriot Roofing", "B"], "Leaky Bucket, leakiest Booked first"
 
 
@@ -306,6 +324,8 @@ def deal_store(monkeypatch):
     saved = {"id": "cl1", "name": "Pueblo phone", "filters": {"market": ["pueblo"], "pain": ["phone"]}}
     monkeypatch.setattr(routes.store, "get_call_list", lambda i: saved if i == "cl1" else None)
     monkeypatch.setattr(routes.store, "all_call_lists", lambda: [saved])
+    monkeypatch.setattr(routes.store, "lead_list_batches",
+                        lambda: [{"batch_id": "run1", "market": "Pueblo, CO", "created_at": NOW}])
     for name, value in (("finished_audits", [pub()]), ("all_sequences", [open_seq]), ("all_touches", [email(1)]),
                         ("all_replies", []), ("all_deals", {}),
                         ("all_prospects", [{"place_id": "p1", **PATRIOT}])):
@@ -322,6 +342,14 @@ def test_the_master_list_is_gated_and_renders(client, deal_store):
     page = client.get("/console/leads?view=board").text
     assert "Patriot Roofing" in page and '<section class="board-col"' in page
     assert "Patriot Roofing" not in client.get("/console/leads?market=denver").text
+    assert "Pueblo, CO · Oct 09" in page, "the run is a filter choice"
+
+
+def test_the_lead_lists_page_splits_each_run(client, deal_store):
+    sign_in(client)
+    page = client.get("/console/leadlists").text
+    assert 'href="/console/leads?run=run1"' in page and "Pueblo, CO · Oct 09" in page
+    assert 'href="/console/leads?run=run1&amp;pain=phone">1</a>' in page
 
 
 def test_a_status_that_ends_talks_is_recorded_and_stops_the_follow_ups(client, deal_store):

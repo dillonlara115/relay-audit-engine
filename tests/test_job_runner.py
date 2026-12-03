@@ -183,10 +183,22 @@ def test_drafting_from_one_prospect_page_may_redraft_it(monkeypatch):
 # ── Run a city: the sweep queues its own audits ───────────────────────────────
 
 
+class _Rec:
+    def __init__(self, pid, reviews):
+        self.place_id, self.review_count = pid, reviews
+
+
+class _Outcome:
+    def __init__(self, pid, reviews, passed=True):
+        self.record, self.passed = _Rec(pid, reviews), passed
+
+
 class _SweepResult:
-    def __init__(self, continuing):
-        self.batch_id, self.market_id, self.continuing = "b9", "pueblo", continuing
-        self.counts = {"found": 12, "pass": len(continuing)}
+    def __init__(self, outcomes):
+        self.batch_id, self.market_id, self.market = "b9", "pueblo", "Pueblo"
+        self.outcomes = outcomes
+        self.continuing = [o for o in outcomes if o.passed]
+        self.counts = {"found": 12, "pass": len(self.continuing)}
 
 
 @pytest.fixture()
@@ -194,38 +206,47 @@ def city_run(monkeypatch):
     import app.pipeline as pipeline
     import app.tools.pubsub as pubsub
 
-    seen = {"created": [], "published": [], "logs": [], "failed": []}
-    passers = ["p1", "p2"]
+    seen = {"created": [], "published": [], "logs": [], "failed": [], "listed": []}
+    outcomes = [_Outcome("p1", 5), _Outcome("p2", 90), _Outcome("p3", 40, passed=False)]
 
     async def fake_sweep(market, *, limit, on_ingested=None, on_gated=None):
-        return _SweepResult(list(passers))
+        return _SweepResult(list(outcomes))
 
+    monkeypatch.setattr(job_runner.store, "mark_lead_list",
+                        lambda bid, market, ids: seen["listed"].append((bid, market, list(ids))))
     monkeypatch.setattr(pipeline, "run_sweep", fake_sweep)
     monkeypatch.setattr(job_runner.jobs, "log", lambda jid, line: seen["logs"].append(line))
     monkeypatch.setattr(job_runner.jobs, "create",
                         lambda kind, params, label=None: seen["created"].append((kind, params, label)) or "d1")
     monkeypatch.setattr(job_runner.jobs, "fail", lambda jid, err: seen["failed"].append((jid, err)))
     monkeypatch.setattr(pubsub, "publish_job", lambda jid, kind: seen["published"].append((jid, kind)))
-    seen["passers"] = passers
+    seen["outcomes"] = outcomes
     return seen
 
 
-def test_a_sweep_alone_queues_no_audits(city_run):
+def test_a_sweep_alone_queues_no_audits_and_makes_no_lead_list(city_run):
     out = asyncio.run(job_runner.run_sweep_job("j1", {"market": "Pueblo, CO", "limit": 50}))
-    assert "dispatch_job_id" not in out and city_run["created"] == []
+    assert "dispatch_job_id" not in out and city_run["created"] == [] and city_run["listed"] == []
+
+
+def test_a_city_run_puts_everyone_it_found_on_its_lead_list(city_run):
+    out = asyncio.run(job_runner.run_sweep_job("j1", {"market": "Pueblo, CO", "lead_list": True}))
+    assert out["lead_list"] and city_run["listed"] == [("b9", "Pueblo", ["p1", "p2", "p3"])]
 
 
 def test_a_city_run_queues_a_dispatch_over_its_own_batch(city_run):
-    out = asyncio.run(job_runner.run_sweep_job("j1", {"market": "Pueblo, CO", "limit": 50, "audit_limit": 30}))
+    out = asyncio.run(job_runner.run_sweep_job("j1", {"market": "Pueblo, CO", "limit": 50, "audit_limit": 1,
+                                                      "lead_list": True}))
     assert out["dispatch_job_id"] == "d1"
     assert city_run["created"] == [(job_runner.jobs.KIND_DISPATCH,
-                                    {"batch_id": "b9", "market": "Pueblo, CO", "limit": 30},
-                                    "Audit Pueblo, CO, up to 30")]
+                                    {"batch_id": "b9", "market": "Pueblo, CO", "limit": 1,
+                                     "prospect_ids": ["p2"]},
+                                    "Audit Pueblo, CO, up to 1")], "this run's passers, most reviewed first"
     assert city_run["published"] == [("d1", job_runner.jobs.KIND_DISPATCH)]
 
 
 def test_a_city_run_with_no_passers_queues_nothing(city_run):
-    city_run["passers"].clear()
+    city_run["outcomes"][:] = [o for o in city_run["outcomes"] if not o.passed]
     out = asyncio.run(job_runner.run_sweep_job("j1", {"market": "Pueblo, CO", "audit_limit": 30}))
     assert "dispatch_job_id" not in out and city_run["created"] == []
     assert any("no audits queued" in line for line in city_run["logs"])

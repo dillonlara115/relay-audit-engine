@@ -925,6 +925,34 @@ def finished_audits() -> list[dict[str, Any]]:
     return [{"audit_id": snap.id, **(snap.to_dict() or {})} for snap in query.stream()]
 
 
+# ── Lead lists ────────────────────────────────────────────────────────────────
+# A city run's sweep is a lead list. Its prospects carry the run's batch id in
+# lead_lists, so the master list is every prospect a run found, and an older
+# sweep (or a later CLI sweep) never moves anyone onto or off it.
+
+
+def mark_lead_list(batch_id: str, market: str, place_ids: Sequence[str]) -> None:
+    client = get_client()
+    client.collection(BATCHES).document(batch_id).set(
+        {"lead_list": True, "market": market, "updated_at": utcnow()}, merge=True)
+    ids = [str(p) for p in place_ids if p]
+    for start in range(0, len(ids), 400):  # a write batch takes 500 at most
+        writes = client.batch()
+        for pid in ids[start:start + 400]:
+            writes.set(client.collection(PROSPECTS).document(pid),
+                       {"lead_lists": firestore.ArrayUnion([batch_id])}, merge=True)
+        writes.commit()
+
+
+def lead_list_batches() -> list[dict[str, Any]]:
+    """Every city run, newest first. An equality filter on one field needs no
+    composite index; the sort happens here."""
+    query = get_client().collection(BATCHES).where(
+        filter=firestore.FieldFilter("lead_list", "==", True))
+    rows = [{"batch_id": snap.id, **(snap.to_dict() or {})} for snap in query.stream()]
+    return sorted(rows, key=lambda r: r.get("created_at") or utcnow(), reverse=True)
+
+
 # ── Call lists ────────────────────────────────────────────────────────────────
 # A saved filter over the master list, not a snapshot: a later sweep's leads
 # land in every list whose filters they match.

@@ -66,7 +66,7 @@
 {{ page_header(call_list.name, describe ~ ". A saved filter over the master list: leads from later sweeps join it on their own.",
                primary_html=toggle, crumbs=[("/console/calllists", "Call lists"), (None, call_list.name)]) }}
 {% else %}
-{{ page_header("Master list", "Every prospect any sweep found, in one place. Filter by city, pain point, status or owner, then save the filter as a call list.", primary_html=toggle) }}
+{{ page_header("Master list", "Every lead from every city you run, in one place. Filter by city, pain point, status or owner, then save the filter as a call list.", primary_html=toggle) }}
 {% endif %}
 
 {#- Filters. On a call list they are fixed by the list; only the search and
@@ -76,6 +76,7 @@
     <input type="hidden" name="view" value="{{ view }}"><input type="hidden" name="tab" value="{{ tab }}">
     <label class="input search">{{ icon("search") }}<input type="search" name="q" value="{{ f.q }}" class="grow" placeholder="Search by business or city" aria-label="Search by business or city"></label>
     {% if not call_list %}
+    {% if options.run %}{{ filter_select("run", "Lead list", f.runs) }}{% endif %}
     {{ filter_select("market", "City", f.markets) }}
     {{ filter_select("pain", "Pain", f.pains) }}
     {{ filter_select("status", "Status", f.statuses) }}
@@ -84,6 +85,7 @@
     {{ filter_select("owner", "Owner", [f.owner]) }}
     {% if not call_list %}
     <label class="filter"><input type="checkbox" name="excluded" value="1" class="checkbox checkbox-sm"{% if f.include_excluded %} checked{% endif %}> <span class="text-sm">Show gate-excluded</span></label>
+    <label class="filter"><input type="checkbox" name="earlier" value="1" class="checkbox checkbox-sm"{% if f.include_earlier %} checked{% endif %}> <span class="text-sm">Include earlier sweeps</span></label>
     {% endif %}
     <button class="btn btn-sm" type="submit">Filter</button>
   </form>
@@ -95,9 +97,10 @@
   <summary>{{ icon("phone") }} Save these filters as a call list</summary>
   <form method="post" action="/console/calllists" class="controls">
     {{ csrf_field(csrf) }}
-    {% for key in ("market", "pain", "status", "segment") %}<input type="hidden" name="{{ key }}" value="{{ saved[key]|join(',') }}">{% endfor %}
+    {% for key in ("run", "market", "pain", "status", "segment") %}<input type="hidden" name="{{ key }}" value="{{ saved[key]|join(',') }}">{% endfor %}
     <input type="hidden" name="owner" value="{{ saved.owner }}">
     {% if saved.excluded %}<input type="hidden" name="excluded" value="1">{% endif %}
+    {% if saved.earlier %}<input type="hidden" name="earlier" value="1">{% endif %}
     <label class="sr-only" for="cl-name">Call list name</label>
     <input id="cl-name" name="name" type="text" class="input input-sm" required maxlength="80" placeholder="e.g. Pueblo, phone pain">
     <span class="muted text-sm">{{ describe }}</span>
@@ -157,7 +160,7 @@
 <td>{% if r.next %}<span class="nextstep{{ ' attention' if r.attention else '' }}">{{ r.next }}</span>{% endif %}</td>
 </tr>
 {% else %}
-{{ empty_row(8, "Nothing matches these filters." if (f.q or not f.empty) else "No leads yet. Run a city from the Overview and they land here.") }}
+{{ empty_row(8, "Nothing matches these filters." if (f.q or not f.empty) else "No leads yet. Run a city from the Overview and they land here, or tick Include earlier sweeps.") }}
 {% endfor %}
 </tbody>{% endcall %}
 

@@ -32,6 +32,13 @@
     </div>
   </form>
 </div>
+{% elif job.followup == "lead_list" %}
+<div class="card">
+  <h3>Lead list ready</h3>
+  <p class="muted">{{ job.eligible }} prospects passed the gate. They are on the
+  master list now; audit them to sort phone from website.</p>
+  <div class="controls"><a class="btn btn-primary" href="/console/leads?run={{ job.batch_id }}">Open this lead list</a></div>
+</div>
 {% elif job.followup == "chained" %}
 <div class="card">
   <h3>Audits queued</h3>
@@ -39,7 +46,7 @@
   running in their own job, and each lead lands on the master list as it is scored.</p>
   <div class="controls">
     <a class="btn btn-primary" href="/console/jobs/{{ job.dispatch_job_id }}">Watch the audits</a>
-    <a class="btn" href="/console/leads?market={{ job.market_id }}">Open the master list</a>
+    <a class="btn" href="/console/leads?run={{ job.batch_id }}">Open this lead list</a>
   </div>
 </div>
 {% elif job.followup == "return" %}

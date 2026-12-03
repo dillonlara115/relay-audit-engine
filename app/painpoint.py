@@ -42,8 +42,25 @@ def derive(score: Score, failed: frozenset[str]) -> str | None:
     scale. score.partial is True when too much went unmeasured to segment.
     `failed` holds the codes of checks that ran and failed, e.g. {"B3", "C2"}.
     """
-    # TODO(you): the rule. See the note in the PR / chat for the tradeoffs.
-    raise NotImplementedError
+    if score.partial:
+        return None  # too much unmeasured to say which half leaks
+
+    def share(name: str) -> float | None:
+        section = score.sections.get(name)
+        if section is None or section.available <= 0 or section.nominal <= 0:
+            return None
+        return section.normalized / section.nominal
+
+    booked = share("booked")
+    site = [s for s in (share("found"), share("chosen")) if s is not None]
+    if booked is None or not site:
+        return None
+    # Every way to reach them without a callback failed: that is the phone
+    # pitch whatever the site scores.
+    if PHONE_CHECKS <= failed:
+        return PHONE
+    # Otherwise the weaker half. A tie goes to the phone, the quicker fix.
+    return PHONE if booked <= min(site) else WEBSITE
 
 
 def safe_derive(score: Score, failed: frozenset[str]) -> str | None:

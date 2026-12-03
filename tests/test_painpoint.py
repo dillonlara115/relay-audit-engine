@@ -30,3 +30,43 @@ def test_the_label_is_internal_vocabulary_a_public_payload_may_not_carry():
 
     assert forbidden_terms_in('{"pain_point": "phone"}') == ["pain_point"]
     assert forbidden_terms_in(painpoint.LABELS[painpoint.PHONE]) == ["ai voicemail"]
+
+
+# ── The rule ──────────────────────────────────────────────────────────────────
+
+from app.scoring import CheckOutcome  # noqa: E402
+
+
+def _score(found: float, chosen: float, booked: float, *, unmeasured_booked: bool = False):
+    """A score whose sections pass the given share of their points."""
+    out = []
+    for section, share, n in (("found", found, 10), ("chosen", chosen, 10), ("booked", booked, 10)):
+        passed = round(share * n)
+        for i in range(n):
+            status = "pass" if i < passed else "fail"
+            if section == "booked" and unmeasured_booked and i >= 2:
+                status = "skipped"
+            out.append(CheckOutcome(code=f"{section[0].upper()}{i}", section=section, status=status, points=3))
+    return compute(out)
+
+
+def test_a_leaky_booked_section_is_a_phone_pain():
+    assert painpoint.derive(_score(0.9, 0.8, 0.3), frozenset()) == painpoint.PHONE
+
+
+def test_a_weak_site_with_working_booking_is_a_website_pain():
+    assert painpoint.derive(_score(0.3, 0.6, 0.9), frozenset()) == painpoint.WEBSITE
+
+
+def test_no_way_to_reach_them_is_phone_even_when_the_site_is_weaker():
+    assert painpoint.derive(_score(0.2, 0.2, 0.6), frozenset({"B1", "B3", "B7"})) == painpoint.PHONE
+    assert painpoint.derive(_score(0.2, 0.2, 0.6), frozenset({"B1", "B3"})) == painpoint.WEBSITE
+
+
+def test_a_tie_goes_to_the_phone():
+    assert painpoint.derive(_score(0.5, 0.5, 0.5), frozenset()) == painpoint.PHONE
+
+
+def test_a_partial_audit_says_nothing():
+    score = _score(0.9, 0.9, 0.2, unmeasured_booked=True)
+    assert score.partial and painpoint.derive(score, frozenset()) is None

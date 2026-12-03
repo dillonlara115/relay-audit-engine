@@ -64,24 +64,36 @@ async def run_sweep_job(job_id: str, params: Mapping[str, Any]) -> dict[str, Any
         "eligible": len(result.continuing),
         **counts,
     }
+    if params.get("lead_list"):
+        # A city run: everyone it found joins the master list under this run.
+        await asyncio.to_thread(store.mark_lead_list, result.batch_id, result.market,
+                                [o.record.place_id for o in result.outcomes])
+        out["lead_list"] = True
     audit_limit = int(params.get("audit_limit") or 0)
     if audit_limit and result.continuing:
+        # This run's passers only, most reviewed first. A market-wide pick
+        # would audit prospects an older sweep found, who are not on the list.
+        passers = sorted(result.continuing, key=lambda o: -(o.record.review_count or 0))
         out["dispatch_job_id"] = await asyncio.to_thread(
-            queue_dispatch, job_id, batch_id=result.batch_id, market=market, limit=audit_limit)
+            queue_dispatch, job_id, batch_id=result.batch_id, market=market, limit=audit_limit,
+            prospect_ids=[o.record.place_id for o in passers[:audit_limit]])
     elif audit_limit:
         await asyncio.to_thread(jobs.log, job_id, "Nobody passed the gate, so no audits queued.")
     return out
 
 
-def queue_dispatch(job_id: str, *, batch_id: str, market: str, limit: int) -> str:
+def queue_dispatch(job_id: str, *, batch_id: str, market: str, limit: int,
+                   prospect_ids: list[str] | None = None) -> str:
     """Run a city's second half: a dispatch job over this sweep's batch, the
     same job the Audit button queues. Suppression and the gate are checked
     there, not here. A dispatch that cannot be queued says so on the sweep
     job rather than failing it, since the sweep itself finished."""
     from app.tools.pubsub import publish_job
 
-    dispatch_id = jobs.create(jobs.KIND_DISPATCH, {"batch_id": batch_id, "market": market, "limit": limit},
-                              label=f"Audit {market}, up to {limit}")
+    params: dict[str, Any] = {"batch_id": batch_id, "market": market, "limit": limit}
+    if prospect_ids:
+        params["prospect_ids"] = list(prospect_ids)
+    dispatch_id = jobs.create(jobs.KIND_DISPATCH, params, label=f"Audit {market}, up to {limit}")
     try:
         publish_job(dispatch_id, jobs.KIND_DISPATCH)
     except Exception as exc:  # noqa: BLE001 - say so, keep the sweep's result
@@ -106,9 +118,9 @@ async def run_dispatch_job(job_id: str, params: Mapping[str, Any]) -> dict[str, 
 
     chosen = [str(x) for x in (params.get("prospect_ids") or []) if x]
     if chosen:
-        # A person picked these on the Excluded tab and overrode the gate.
-        # Suppression is still checked; an override never reaches a
-        # suppressed prospect.
+        # Named prospects: a city run's own passers, or ones a person picked
+        # on the Excluded tab and overrode the gate for. Suppression is still
+        # checked; neither path reaches a suppressed prospect.
         rules = store.load_suppressions()
         ids = []
         for pid in chosen:
