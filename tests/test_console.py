@@ -28,6 +28,12 @@ def client(monkeypatch):
     monkeypatch.setattr(routes.jobs, "recent", lambda n=40: [])
     monkeypatch.setattr(routes.jobs, "create", lambda kind, params, **kw: "job-1")
     monkeypatch.setattr(routes.store, "batch_overview", lambda days=14: [])
+    # Today reads the master list and the saved call lists. Empty here; the
+    # leads tests put rows in by patching the same readers after this.
+    for reader, empty in (("finished_audits", []), ("all_sequences", []), ("all_prospects", []),
+                          ("all_touches", []), ("all_replies", []), ("all_deals", {}),
+                          ("all_call_lists", []), ("lead_list_batches", [])):
+        monkeypatch.setattr(routes.store, reader, lambda *a, _v=empty, **k: _v)
 
     from app.worker import app
 
@@ -226,8 +232,7 @@ def test_the_ledger_route_records_rather_than_sends():
 def test_no_console_template_offers_to_send_anything():
     import re
 
-    page = views.render_run(csrf="t", markets=["Colorado Springs"],
-                            active_jobs=[], recent_batches=[])
+    page = views.render_today(csrf="t")
     flat = re.sub(r"\s+", " ", page.lower())
     assert "written by a model, checked by you" in flat
     assert "never sent automatically" in flat
@@ -269,7 +274,7 @@ def test_suppression_asks_before_it_acts():
 
 def test_no_console_view_contains_a_forbidden_dash():
     pages = [
-        views.render_run(csrf="t", markets=["X"], active_jobs=[], recent_batches=[]),
+        views.render_today(csrf="t"),
         views.render_jobs([]),
         views.render_batches([]),
         views.render_batch("b1", [], {}, csrf="t"),
@@ -453,8 +458,7 @@ def test_no_profile_link_is_rendered_when_we_have_no_uri():
 
 
 def test_the_market_field_accepts_any_city_and_suggests_the_mapped_metros():
-    page = views.render_run(csrf="t", markets=["Colorado Springs", "Pueblo"],
-                            active_jobs=[], recent_batches=[])
+    page = views.render_lead_lists([], csrf="t", markets=["Colorado Springs", "Pueblo"])
     assert '<select id="market"' not in page, "a dropdown would block unmapped cities"
     assert 'list="known-markets"' in page and "<datalist" in page
     assert 'value="Colorado Springs, CO"' in page
@@ -465,7 +469,7 @@ def test_the_market_field_explains_what_an_unmapped_city_changes():
     """resolve_market returns boundaries_known=False for anywhere unmapped, so
     the local-operator check reports unknown rather than failing. An operator
     seeing more prospects reach review deserves to know why."""
-    page = views.render_run(csrf="t", markets=["Denver"], active_jobs=[], recent_batches=[])
+    page = views.render_lead_lists([], csrf="t", markets=["Denver"])
     assert "not sure" in page, "an unmapped city must say the check is inconclusive"
     assert "extra companies" in page
 
@@ -600,7 +604,7 @@ def test_every_console_page_carries_the_submit_guard():
     """A slow redirect must not let a second click start a second identical
     job and spend real Places or Vertex quota twice."""
     for page in (
-        views.render_run(csrf="t", markets=["X"], active_jobs=[], recent_batches=[]),
+        views.render_today(csrf="t"),
         views.render_batch("b1", [], {}, [], csrf="t"),
         views.render_jobs([]),
     ):
@@ -626,7 +630,7 @@ def test_tables_are_wrapped_so_only_the_table_scrolls_on_a_narrow_screen():
     for page in (
         views.render_batch("b1", [], {}, [], csrf="t"),
         views.render_jobs([]),
-        views.render_run(csrf="t", markets=["X"], active_jobs=[], recent_batches=[]),
+        views.render_today(csrf="t"),
     ):
         assert '<div class="table-wrap"><table' in page
 
@@ -1289,6 +1293,12 @@ def public_client(monkeypatch):
     monkeypatch.setattr(routes.jobs, "active", lambda: [])
     monkeypatch.setattr(routes.jobs, "recent", lambda n=40: [])
     monkeypatch.setattr(routes.store, "batch_overview", lambda days=14: [])
+    # Today reads the master list and the saved call lists. Empty here; the
+    # leads tests put rows in by patching the same readers after this.
+    for reader, empty in (("finished_audits", []), ("all_sequences", []), ("all_prospects", []),
+                          ("all_touches", []), ("all_replies", []), ("all_deals", {}),
+                          ("all_call_lists", []), ("lead_list_batches", [])):
+        monkeypatch.setattr(routes.store, reader, lambda *a, _v=empty, **k: _v)
 
     from app.worker import app
 
@@ -1611,9 +1621,11 @@ def test_the_landing_note_carries_no_em_dash():
 
 
 def _overview(**kw):
-    base = dict(csrf="t", markets=["Colorado Springs"], active_jobs=[], recent_batches=[])
-    base.update(kw)
-    return views.render_run(**base)
+    return views.render_today(**{"csrf": "t", **kw})
+
+
+def _run_page(**kw):
+    return views.render_lead_lists([], **{"csrf": "t", "markets": ["Colorado Springs"], **kw})
 
 
 def test_the_jobs_badge_shows_how_many_are_running():
@@ -1628,11 +1640,15 @@ def test_no_badge_when_nothing_is_running():
 
 def test_the_overview_speaks_the_new_vocabulary():
     page = _overview()
-    for present in ("Run a city", "Audit up to", "Recent sweeps", "Overview"):
+    for present in ("<h1>Today</h1>", "Call next", "Call lists", "Callbacks due", "Run a city"):
         assert present in page, present
     for gone in ("Start a scan", "Recent scans", "Find companies", "Happening right now",
-                 "Results", "Activity</a>", "Describe a job", "Run coordinator", "/console/agent"):
+                 "Results", "Activity</a>", "Describe a job", "Run coordinator", "/console/agent",
+                 "Audit up to", "Recent sweeps"):
         assert gone not in page, gone
+    run = _run_page()
+    for present in ("<h1>Lead lists</h1>", "Run a city", "Audit up to", 'action="/console/sweep"'):
+        assert present in run, present
 
 
 def test_the_login_shell_carries_no_nav_and_no_sprite():
@@ -1657,7 +1673,7 @@ def test_every_nav_icon_exists_in_the_sprite():
 def test_a_hostile_market_name_is_escaped_exactly_once():
     batch = {"batch_id": "b1", "market": "<script>alert(1)</script>",
              "total": 1, "done": 0, "running": 0, "pending": 1, "failed": 0, "latest": ""}
-    page = _overview(recent_batches=[batch])
+    page = views.render_batches([batch])
     assert "<script>alert(1)" not in page
     assert "&lt;script&gt;" in page
     assert "&amp;lt;" not in page, "helper output was escaped twice"
@@ -1779,7 +1795,7 @@ def _sweep(**kw):
 
 def test_the_sweeps_page_speaks_the_new_vocabulary():
     page = views.render_batches([_sweep()])
-    for present in ("<h1>Sweeps</h1>", "Open sweep", "Run sweep", "Pueblo"):
+    for present in ("<h1>Sweeps</h1>", "Open sweep", "Run a city", "Pueblo"):
         assert present in page, present
     for gone in ("<h1>Results</h1>", "Recent scans", "Open a scan"):
         assert gone not in page, gone
@@ -2696,8 +2712,8 @@ def test_every_table_is_sortable_with_keys_where_text_will_not_do():
                                "status": "done", "created_at": when}])
     assert 'data-sort="started"' in jobs and 'data-sort_started="2026-09-17T09:00:00+00:00"' in jobs
 
-    overview = _overview(recent_batches=[_sweep(latest_at=when, done=2)])
-    assert 'data-sort_pct="50"' in overview
+    half = views.render_batches([_sweep(latest_at=when, done=2)])
+    assert 'data-sort_pct="50"' in half
 
     prospect = _prospect_page(history=[_hist(2, 60), _hist(1, 50)])
     assert 'data-sort="date"' in prospect and 'data-sort_date="2026-09-02T00:00:00+00:00"' in prospect
@@ -2740,7 +2756,7 @@ def test_every_sortable_table_keeps_its_header_row_in_a_thead():
     the rows were all in one tbody and the header went along for the ride."""
     import re
     pages = {
-        "overview": _overview(recent_batches=[_sweep()]),
+        "overview": _overview(active_jobs=[{"job_id": "j1", "label": "Sweep Pueblo", "status": "running", "log": []}]),
         "sweeps": views.render_batches([_sweep()]),
         "jobs": views.render_jobs([]),
         "prospect": _prospect_page(history=[_hist(2, 60), _hist(1, 50)]),
@@ -3054,7 +3070,7 @@ def test_pages_are_gzipped_when_the_browser_accepts_it(client):
     sign_in(client)
     response = client.get("/console", headers={"accept-encoding": "gzip"})
     assert response.headers.get("content-encoding") == "gzip"
-    assert "Overview" in response.text, "transparently decoded"
+    assert "<h1>Today</h1>" in response.text, "transparently decoded"
     assert "content-encoding" not in client.get("/health", headers={"accept-encoding": "gzip"}).headers
 
 
@@ -3446,7 +3462,7 @@ def test_the_dockerfile_pins_the_same_tailwind_as_the_build_script():
 def test_legends_are_animated_collapses_not_details():
     """A native details element cannot animate open; daisyUI's checkbox
     collapse can, and the arrow turns with it."""
-    for page in (_overview(), _list([_row()])):
+    for page in (_run_page(), _list([_row()])):
         assert '<div class="legend collapse collapse-arrow">' in page
         assert '<details class="legend"' not in page
     legend = views.score_legend()
@@ -3459,7 +3475,7 @@ def test_buttons_and_inputs_share_one_height():
     css = views.theme_css()
     assert "--size-field: 0.275rem;" in css, "44px for both, from the one theme variable"
     assert "min-h-11" not in css
-    page = _overview()
+    page = _run_page()
     assert '<div class="controls">' in page
     row = page.split('<div class="controls">')[1].split("</div>")[0]
     assert "mt-3.5" not in row, "no top margin on a button that sits beside its input"

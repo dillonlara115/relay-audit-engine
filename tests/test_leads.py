@@ -170,7 +170,7 @@ def test_callbacks_due_sort_above_unrecorded_calls_above_everything_else():
                        "p3": {"business_name": "C", "gate_result": "pass", "lead_lists": ["r"]}})
     assert [r["name"] for r in rows] == ["C", "B", "Patriot Roofing"]
     c = leads.counts(rows)
-    assert (c["callbacks_due"], c["needs_outcome"], c["ready"]) == (1, 1, 2)
+    assert (c["callbacks_due"], c["needs_outcome"], c["ready"]) == (1, 1, 1)
 
 
 def test_the_latest_note_and_the_dialable_number_ride_on_the_row():
@@ -357,6 +357,68 @@ def test_the_board_shows_every_status_as_a_column():
 def test_without_operators_there_is_no_owner_to_assign():
     page = views.render_leads(_mixed(), csrf="t", operators=[])
     assert 'aria-label="Set owner on ticked leads"' not in page
+
+
+# ── Today ─────────────────────────────────────────────────────────────────────
+
+
+def _today(**kw):
+    call = ("p2", {"channel": "call", "sent_at": NOW, "answered": True})
+    rows = build(audits=[pub(), pub("p2", "b2"), scored("p3", "c3")], touches=[call],
+                 deals={"p3": {"status": "callback", "owner": "Sam"}, "p2": {"owner": "Dillon"}},
+                 more={"p2": {"business_name": "Summit", "gate_result": "pass", "lead_lists": ["r"]},
+                       "p3": {"business_name": "Apex", "gate_result": "pass", "lead_lists": ["r"]},
+                       "p9": {"business_name": "Old Sweep Co", "gate_result": "pass"}})
+    return views.render_today(**{"csrf": "t", "rows": rows, "operators": ["Dillon", "Sam"], **kw})
+
+
+def test_today_counts_what_needs_a_call_and_links_each_count_to_its_list():
+    page = _today()
+    for label, n in (("Callbacks due", 1), ("Calls to log", 1), ("Ready to call", 1)):
+        assert f'<div class="l">{label}</div><div class="n">{n}</div>' in page, label
+    assert 'class="kpi" href="/console/leads?status=callback"' in page
+    assert "Old Sweep Co" not in page, "earlier sweeps stay off Today"
+
+
+def test_today_lists_who_to_call_in_order_with_a_number_to_tap():
+    page = _today()
+    queue = page.split("<h2>Call next</h2>")[1].split("</table>")[0]
+    assert queue.index("Apex") < queue.index("Summit") < queue.index("Patriot Roofing"), "callback, unlogged call, ready"
+    assert 'href="tel:+17195550100"' in queue and 'data-work="p1"' in queue
+    assert '<dialog class="modal" id="work"' in page
+
+
+def test_today_narrows_to_one_owner():
+    page = _today(owner="Sam")
+    queue = page.split("<h2>Call next</h2>")[1].split("</table>")[0]
+    assert "Apex" in queue and "Summit" not in queue
+    assert 'href="/console/leads?status=callback&amp;owner=Sam"' in page
+    assert 'class="on" aria-current="true">Sam</a>' in page
+    assert 'aria-current="true">Everyone</a>' in _today(owner="Mallory"), "an unknown owner is everyone"
+
+
+def test_today_says_what_to_do_when_there_is_nothing_to_call():
+    assert "Run a city and the roofers worth calling land here" in views.render_today(csrf="t")
+    assert "Nothing waiting on Sam" in _today(owner="Sam", rows=build(audits=[]))
+
+
+def test_today_shows_each_call_list_with_its_counts():
+    page = _today(call_lists=[{"id": "cl1", "name": "Pueblo phone", "describe": "Pueblo", "total": 12,
+                               "counts": {"action": 3, "callbacks_due": 2, "new": 7}}])
+    assert 'href="/console/calllists/cl1">Pueblo phone</a>' in page
+    assert "No call lists yet" in _today()
+
+
+def test_the_home_route_serves_today_from_the_master_rows(client, deal_store):
+    sign_in(client)
+    page = client.get("/console").text
+    assert "<h1>Today</h1>" in page and "Patriot Roofing" in page and "Pueblo phone" in page
+
+
+def test_a_city_runs_sweep_page_points_to_where_the_calling_happens():
+    page = views.render_batch("b1", [], {}, [], csrf="t", is_lead_list=True)
+    assert 'href="/console/leads?run=b1"' in page
+    assert "/console/leads?run=" not in views.render_batch("b1", [], {}, [], csrf="t")
 
 
 # ── The call panel ────────────────────────────────────────────────────────────

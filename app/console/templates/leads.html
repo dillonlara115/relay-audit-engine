@@ -1,27 +1,11 @@
 {% extends "base.html" %}
-{% from "_components.html" import page_header, pill, table_wrap, empty_row, modal_backdrop %}
+{% from "_components.html" import page_header, pill, table_wrap, empty_row %}
+{% from "_leads.html" import lead_name, call_button, pain_pill_for, lead_meta, lead_status, work_dialog with context %}
 {% from "_scripts.html" import work_panel, bulk_select %}
 
 {#- The master list, or one saved call list over it. Rows are for reading
     and dialling; a lead opens in the call panel, which is where its
     status, owner, pain and notes are set. -#}
-{% macro lead_name(r) -%}
-{% if r.audit_id %}<a class="lead-open" href="/console/audits/{{ r.audit_id }}" data-work="{{ r.prospect_id }}" aria-haspopup="dialog">{{ r.name }}</a>
-{%- else %}<button type="button" class="lead-open" data-work="{{ r.prospect_id }}" aria-haspopup="dialog">{{ r.name }}</button>{% endif %}
-{%- endmacro %}
-
-{% macro call_button(r, block=false) -%}
-{% if r.tel and not r.suppressed %}<a class="btn btn-sm call{{ ' btn-block' if block else '' }}" href="tel:{{ r.tel }}" aria-label="Call {{ r.name }}">{{ icon("phone") }} {{ r.phone }}</a>{% endif %}
-{%- endmacro %}
-
-{% macro pain_pill_for(r) -%}
-{% if r.pain %}{{ pill(pain_pill[r.pain], r.pain_label) }}{% else %}<span class="muted text-sm">Not known</span>{% endif %}
-{%- endmacro %}
-
-{% macro lead_meta(r) -%}
-{% if r.last %}<span class="lastc">{{ icon(r.last.icon) }} {{ r.last.text }}</span>{% endif %}
-{%- endmacro %}
-
 {% macro filter_select(name, label, current) -%}
 <label class="filter"><span class="muted text-sm">{{ label }}</span>
   <select name="{{ name }}" class="select select-sm" aria-label="{{ label }}">
@@ -140,7 +124,7 @@
   {% if r.note %}<div class="excerpt">{{ r.note }}</div>{% endif %}</td>
 <td class="c-call">{{ call_button(r) }}</td>
 <td class="c-pain">{{ pain_pill_for(r) }}</td>
-<td class="c-status">{{ pill(r.status_pill, r.status_label) }}{% if r.callback_label %} <span class="muted text-sm whitespace-nowrap">back {{ r.callback_label }}</span>{% endif %}
+<td class="c-status">{{ lead_status(r) }}
   {% if r.reply %}<div>{{ pill(r.reply.kind, r.reply.label) }} <span class="muted text-sm">{{ r.reply.when }}</span></div>
   {% elif r.email != "not_contacted" %}<div class="muted text-sm">Email: {{ r.email_label|lower }}</div>{% endif %}</td>
 <td class="c-owner">{% if r.owner %}{{ r.owner }}{% else %}<span class="muted">Nobody</span>{% endif %}</td>
@@ -175,10 +159,7 @@
 </div>
 {% endif %}
 
-<dialog class="modal" id="work" aria-labelledby="work-title">
-  <div class="modal-box wide work-box" id="work-body"></div>
-  {{ modal_backdrop() }}
-</dialog>
+{{ work_dialog() }}
 {{ work_panel() }}
 {{ bulk_select() }}
 {% endblock %}

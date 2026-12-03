@@ -1,75 +1,66 @@
 {% extends "base.html" %}
-{% from "_components.html" import page_header, kpi, table_wrap, empty_row %}
+{% from "_components.html" import page_header, pill, table_wrap, empty_row %}
+{% from "_leads.html" import lead_name, call_button, pain_pill_for, lead_status, work_dialog with context %}
+{% from "_scripts.html" import work_panel %}
 {% block body %}
-{{ page_header("Overview",
-               "Sweeps, audits and jobs at a glance. Nothing here contacts anyone.",
-               primary_html='<a class="btn btn-primary" href="#run">Run a city</a>'|safe) }}
+{{ page_header("Today",
+               "Who to call next, and where your lists stand. Calls happen in Quo; nothing here contacts anyone.",
+               primary_html='<a class="btn btn-primary" href="/console/leadlists#run">Run a city</a>'|safe) }}
+
+{% if owner_links|length > 2 %}
+<div class="windows" aria-label="Owner">
+  <span>Showing</span>
+  {% for label, link, on in owner_links %}<a href="{{ link }}"{% if on %} class="on" aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+</div>
+{% endif %}
 
 <div class="kpis">
-  {% for label, value, context in kpis %}{{ kpi(label, value, context) }}{% endfor %}
+  {% for label, value, context, link in tiles %}
+  <a class="kpi" href="{{ link }}"><div class="l">{{ label }}</div><div class="n">{{ value }}</div><div class="c">{{ context }}</div></a>
+  {% endfor %}
 </div>
 
-<div class="card" id="run">
-    <h3>Run a city</h3>
-    <p class="muted">Finds roofers in the city, rules out the poor fits, then audits
-    the ones that pass. Leads land on the <a href="/console/leads">master list</a>
-    as each audit finishes. Nothing here contacts anyone.</p>
-    <form method="post" action="/console/sweep">
-      {{ csrf_field(csrf) }}
-      <label for="market">City</label>
-      <input id="market" name="market" type="text" list="known-markets" class="input w-full"
-             value="Colorado Springs, CO" autocomplete="off"
-             placeholder="Colorado Springs, CO">
-      <datalist id="known-markets">{% for m in markets %}<option value="{{ m }}, CO">{% endfor %}</datalist>
-      <p class="hint">Type any market. The suggested four have their surrounding
-      towns mapped, so a prospect based two counties away is ruled out. Anywhere
-      else, the local-operator check says "not sure" instead of excluding, so
-      expect a few extra companies to reach the list.</p>
-      <label for="limit">Prospects at most</label>
-      <input id="limit" type="number" name="limit" value="100" min="1" max="300" class="input w-full">
-      <label for="audit_limit">Audit up to</label>
-      <div class="controls">
-        <input id="audit_limit" type="number" name="audit_limit" value="40" min="0" max="300" class="input w-full">
-        <button type="submit" class="btn btn-primary">Run city</button>
-      </div>
-      <p class="hint">Audits cost crawl and model credits, one per prospect, most
-      reviewed first. 0 sweeps only; you can audit later from the job page.</p>
-    </form>
-    <div class="legend collapse collapse-arrow">
-      <input type="checkbox" aria-label="How a sweep works">
-      <div class="collapse-title">How a sweep works</div>
-      <div class="collapse-content inner">
-        <p><strong>1. Find prospects.</strong> A search for roofing companies in
-        the market, then a gate that rules out the ones not worth a call:
-        commercial only, too few reviews, no real local address, or a storm
-        chaser passing through.</p>
-        <p><strong>2. Audit their sites.</strong> Each prospect that passes gets
-        its site opened on a simulated phone, timed, and checked against about
-        thirty things a homeowner would notice. We visit slowly and politely and
-        never fill in or send anything.</p>
-        <p><strong>3. Rank the call list.</strong> Not by score. The best call is
-        a prospect customers already find but whose leads slip away, because the
-        problem is real and the fix is quick.</p>
-        <p><strong>4. Draft findings.</strong> For the prospects you choose, the
-        model ranks the problems costing them the most work, in plain language.
-        A person picks the three the owner reads before anything becomes a
-        report.</p>
-      </div>
-    </div>
-  </div>
-
-<div class="card" id="add">
-  <h3>Add one roofer</h3>
-  <p class="muted">A referral or someone you met who isn't in a sweep. Find their Google listing and they get the same audit.</p>
-  <form method="get" action="/console/add">
-    <label for="add-q">Business name and town</label>
-    <div class="controls">
-      <input id="add-q" name="q" type="search" class="input w-full" autocomplete="off"
-             placeholder="Great Dane Roofing, Colorado Springs" required>
-      <button type="submit" class="btn">{{ icon("search") }} Find</button>
-    </div>
-  </form>
+<h2>Call next</h2>
+<div class="rowcards">
+{% call table_wrap(sortable=false) %}
+<thead><tr><th>Lead</th><th>Call</th><th>Pain</th><th>Status</th><th>Next step</th></tr></thead>
+<tbody>
+{% for r in call_next %}
+<tr{% if r.attention %} class="attention"{% endif %}>
+<td class="c-lead">{{ lead_name(r) }}
+  <div class="muted text-sm">{{ r.city or r.market }}{% if r.owner %} &middot; {{ r.owner }}{% endif %}</div>
+  {% if r.note %}<div class="excerpt">{{ r.note }}</div>{% endif %}</td>
+<td class="c-call">{{ call_button(r) }}</td>
+<td class="c-pain">{{ pain_pill_for(r) }}</td>
+<td class="c-status">{{ lead_status(r) }}</td>
+<td class="c-next">{% if r.next %}<span class="nextstep{{ ' attention' if r.attention else '' }}">{{ r.next }}</span>{% endif %}</td>
+</tr>
+{% else %}
+{{ empty_row(5, empty_note) }}
+{% endfor %}
+</tbody>{% endcall %}
 </div>
+{% if more %}<p class="muted text-sm"><a href="{{ more_href }}">{{ more }} more on the master list</a></p>{% endif %}
+
+<div class="pagehead mt-6">
+  <h2>Call lists</h2>
+  <div class="primary"><a href="/console/leads">Build one from the master list</a></div>
+</div>
+{% call table_wrap(sortable=false) %}
+<thead><tr><th>Call list</th><th class="num">Leads</th><th class="num">Need action</th><th class="num">Callbacks due</th><th class="num">Not called yet</th></tr></thead>
+<tbody>
+{% for cl in call_lists %}
+<tr>
+<td><a href="/console/calllists/{{ cl.id }}">{{ cl.name }}</a><div class="muted text-sm">{{ cl.describe }}</div></td>
+<td class="num">{{ cl.total }}</td>
+<td class="num">{{ cl.counts.action }}</td>
+<td class="num">{{ cl.counts.callbacks_due }}</td>
+<td class="num">{{ cl.counts.new }}</td>
+</tr>
+{% else %}
+{{ empty_row(5, "No call lists yet. Filter the master list by city or pain point, then save the filter.") }}
+{% endfor %}
+</tbody>{% endcall %}
 
 {% if jobs %}
 <h2>Jobs running</h2>
@@ -84,19 +75,6 @@
 </tbody>{% endcall %}
 {% endif %}
 
-<div class="pagehead mt-6">
-  <h2>Recent sweeps</h2>
-  <div class="primary"><a href="/console/batches">All sweeps</a></div>
-</div>
-{% call table_wrap() %}
-<thead><tr><th data-sort="sweep">Sweep</th><th data-sort="total">Prospects</th><th data-sort="done">Audited</th><th data-sort="pct">Progress</th><th data-sort="latest">Last activity</th></tr></thead>
-<tbody>
-{% for b in sweeps %}
-<tr data-sort_pct="{{ b.pct }}" data-sort_latest="{{ b.latest_iso }}"><td><a href="/console/batches/{{ b.batch_id }}">{{ b.label }}</a></td>
-<td class="num">{{ b.total }}</td><td class="num">{{ b.done }}</td>
-<td>{{ b.bar }}</td><td class="muted">{{ b.latest }}</td></tr>
-{% else %}
-{{ empty_row(5, "No sweeps yet. Run one above.") }}
-{% endfor %}
-</tbody>{% endcall %}
+{{ work_dialog() }}
+{{ work_panel() }}
 {% endblock %}

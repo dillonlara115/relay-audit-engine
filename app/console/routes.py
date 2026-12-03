@@ -170,14 +170,20 @@ async def logout(request: Request, csrf: str = Form(None)) -> Response:
 
 @router.get("")
 @router.get("/")
-async def run_screen(request: Request) -> Response:
-    active, batches = await asyncio.gather(
-        asyncio.to_thread(jobs.active),
-        asyncio.to_thread(store.batch_overview),
+async def run_screen(request: Request, owner: str = "") -> Response:
+    """Today. Each read is soft: the home screen should open even when one
+    collection will not, and say less rather than nothing."""
+    def lists() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        rows = _soft(_master_rows, []) or []
+        return rows, _call_list_summaries(_soft(store.all_call_lists, []) or [], rows, [])
+
+    active, (rows, call_lists) = await asyncio.gather(
+        asyncio.to_thread(_soft, jobs.active, []),
+        asyncio.to_thread(lists),
     )
-    return _page(views.render_run(
-        csrf=csrf_token(request), markets=known_markets(),
-        active_jobs=active, recent_batches=batches, notice=_notice(request)
+    return _page(views.render_today(
+        csrf=csrf_token(request), active_jobs=active or [], rows=rows, call_lists=call_lists,
+        operators=get_config().operators, owner=owner, notice=_notice(request)
     ))
 
 
@@ -534,7 +540,8 @@ async def lead_lists_screen(request: Request) -> Response:
             "unknown": sum(1 for r in audited if not r["pain"]),
             "worked": sum(1 for r in mine if r["status"] != "new"),
         })
-    return _page(views.render_lead_lists(summaries, csrf=csrf_token(request), notice=_notice(request)))
+    return _page(views.render_lead_lists(summaries, csrf=csrf_token(request), markets=known_markets(),
+                                         notice=_notice(request)))
 
 
 @router.get("/leads/export.csv")
@@ -785,22 +792,29 @@ async def assign_leads(request: Request) -> Response:
 # ── Call lists ────────────────────────────────────────────────────────────────
 
 
-@router.get("/calllists")
-async def call_lists_screen(request: Request) -> Response:
+def _call_list_summaries(saved: list[dict[str, Any]], rows: list[dict[str, Any]],
+                         runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each saved list with its live counts, over rows already in hand."""
     from app.console import leads
 
+    labels = {str(b["batch_id"]): leads.run_label(b) for b in runs}
+    out = []
+    for cl in saved:
+        f = leads.Filters.from_query(cl.get("filters") or {})
+        mine = leads.apply(rows, f)
+        out.append({"id": cl["id"], "name": cl.get("name") or "Untitled", "describe": f.describe(labels),
+                    "counts": leads.counts(mine), "total": len(mine)})
+    return out
+
+
+@router.get("/calllists")
+async def call_lists_screen(request: Request) -> Response:
     def load() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
         return store.all_call_lists(), _master_rows(), _soft(store.lead_list_batches, [])
 
     saved, rows, runs = await asyncio.to_thread(load)
-    labels = {str(b["batch_id"]): leads.run_label(b) for b in runs}
-    summaries = []
-    for cl in saved:
-        f = leads.Filters.from_query(cl.get("filters") or {})
-        mine = leads.apply(rows, f)
-        summaries.append({"id": cl["id"], "name": cl.get("name") or "Untitled", "describe": f.describe(labels),
-                          "counts": leads.counts(mine), "total": len(mine)})
-    return _page(views.render_call_lists(summaries, csrf=csrf_token(request), notice=_notice(request)))
+    return _page(views.render_call_lists(_call_list_summaries(saved, rows, runs),
+                                         csrf=csrf_token(request), notice=_notice(request)))
 
 
 @router.post("/calllists")
@@ -996,7 +1010,9 @@ async def batch_screen(batch_id: str, request: Request, tab: str = "all") -> Res
     )
     progress = next((b for b in overview if b["batch_id"] == batch_id), None)
     counts = calllist.tab_counts(segments, excluded=len(excluded) if excluded is not None else None)
+    batch = await asyncio.to_thread(_soft, store.get_batch, None, batch_id)
     return _page(views.render_batch(batch_id, rows, segments, check_defs,
+                                    is_lead_list=bool((batch or {}).get("lead_list")),
                                     csrf=csrf_token(request), progress=progress,
                                     notice=_notice(request), tab=tab, counts=counts,
                                     excluded=excluded or (), excluded_known=excluded is not None,

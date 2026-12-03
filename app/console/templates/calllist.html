@@ -7,6 +7,10 @@
                primary_html='<a class="btn btn-primary" href="#draft">Draft findings</a>'|safe,
                crumbs=[("/console/batches", "Sweeps"), (None, sweep_label)]) }}
 
+{% if leads_href %}
+<p class="muted">This sweep is a lead list. <a href="{{ leads_href }}">Call from it on the master list</a>; this page is for drafting findings, finding emails, and the roofers the gate ruled out.</p>
+{% endif %}
+
 {% if progress %}
 <div class="banner"><div>{{ progress.text }}<div class="mt-1.5">{{ progress.bar }}</div></div></div>
 {% endif %}

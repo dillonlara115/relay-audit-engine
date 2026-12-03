@@ -1,0 +1,33 @@
+{#- How a lead is drawn wherever one appears: its name (which opens the call
+    panel), the number to tap, its pain, and the dialog the panel loads into.
+    Import with context: the pill kinds come from the page. -#}
+{% from "_components.html" import pill, modal_backdrop %}
+
+{% macro lead_name(r) -%}
+{% if r.audit_id %}<a class="lead-open" href="/console/audits/{{ r.audit_id }}" data-work="{{ r.prospect_id }}" aria-haspopup="dialog">{{ r.name }}</a>
+{%- else %}<button type="button" class="lead-open" data-work="{{ r.prospect_id }}" aria-haspopup="dialog">{{ r.name }}</button>{% endif %}
+{%- endmacro %}
+
+{#- Never drawn for a suppressed lead: nothing on a list invites that call. -#}
+{% macro call_button(r, block=false) -%}
+{% if r.tel and not r.suppressed %}<a class="btn btn-sm call{{ ' btn-block' if block else '' }}" href="tel:{{ r.tel }}" aria-label="Call {{ r.name }}">{{ icon("phone") }} {{ r.phone }}</a>{% endif %}
+{%- endmacro %}
+
+{% macro pain_pill_for(r) -%}
+{% if r.pain %}{{ pill(pain_pill[r.pain], r.pain_label) }}{% else %}<span class="muted text-sm">Not known</span>{% endif %}
+{%- endmacro %}
+
+{% macro lead_meta(r) -%}
+{% if r.last %}<span class="lastc">{{ icon(r.last.icon) }} {{ r.last.text }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro lead_status(r) -%}
+{{ pill(r.status_pill, r.status_label) }}{% if r.callback_label %} <span class="muted text-sm whitespace-nowrap">back {{ r.callback_label }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro work_dialog() -%}
+<dialog class="modal" id="work" aria-labelledby="work-title">
+  <div class="modal-box wide work-box" id="work-body"></div>
+  {{ modal_backdrop() }}
+</dialog>
+{%- endmacro %}

@@ -158,7 +158,7 @@
   .table-wrap thead th { @apply sticky top-0 z-10 bg-base-200 text-ink2 text-xs font-semibold tracking-wide whitespace-nowrap align-bottom; }
   .table-wrap td { @apply align-top text-[0.95rem]; }
   .table-wrap tbody tr:hover td { @apply bg-base-200; }
-  td.num { @apply text-right tabular-nums; }
+  td.num, th.num { @apply text-right tabular-nums; }
   td.tel { @apply whitespace-nowrap; }
   th .sub { @apply block font-normal text-[0.7rem] text-ink2 whitespace-nowrap tracking-normal mt-px; }
   th abbr[title] { text-decoration: none; border-bottom: 1px dotted currentColor; }

@@ -101,14 +101,14 @@ def css_href() -> str:
 # One vocabulary for the rail: Overview, Sweeps, Jobs. Icon names are sprite
 # symbol ids without the i- prefix.
 NAV_GROUPS = [
-    ("Prospecting", [("/console", "overview", "Overview", "home"),
-                     ("/console/add", "add", "Add a roofer", "pin"),
-                     ("/console/leadlists", "leadlists", "Lead lists", "list"),
-                     ("/console/leads", "leads", "Master list", "user"),
-                     ("/console/calllists", "calllists", "Call lists", "phone"),
-                     ("/console/batches", "batches", "Sweeps", "list"),
-                     ("/console/templates", "templates", "Email templates", "mail")]),
-    ("System", [("/console/jobs", "jobs", "Jobs", "activity")]),
+    ("Work", [("/console", "overview", "Today", "home"),
+              ("/console/calllists", "calllists", "Call lists", "phone"),
+              ("/console/leads", "leads", "Master list", "user")]),
+    ("Prospecting", [("/console/leadlists", "leadlists", "Lead lists", "pin"),
+                     ("/console/add", "add", "Add a roofer", "building")]),
+    ("Setup", [("/console/templates", "templates", "Email templates", "mail"),
+               ("/console/batches", "batches", "Sweeps", "list"),
+               ("/console/jobs", "jobs", "Jobs", "activity")]),
 ]
 
 # Older call sites still say active="console" or "dashboard".
@@ -478,41 +478,52 @@ def outreach_cell(sequence: Mapping[str, Any] | None, *, prospect_id: str,
     return pill("tint", label)
 
 
-def render_run(*, csrf: str, markets: Sequence[str], active_jobs: Sequence[Mapping[str, Any]],
-               recent_batches: Sequence[Mapping[str, Any]],
-               notice: tuple[str, str] | None = None) -> str:
-    """The Overview: what is running, what has run, and the two ways to start."""
-    recent = [dict(b) for b in recent_batches]
+CALL_NEXT = 8   # rows on Today before "more on the master list"
 
-    def total(key: str) -> int:
-        return sum(int(b.get(key) or 0) for b in recent)
 
-    kpis = [
-        ("Jobs running", len(active_jobs), "queued or running"),
-        ("Sweeps", len(recent), "last two weeks"),
-        ("Audits finished", total("done"), "across those sweeps"),
-        ("Audits waiting", total("running") + total("pending"), "queued or running"),
-        ("Audits failed", total("failed"), "worth a look"),
+def render_today(*, csrf: str, active_jobs: Sequence[Mapping[str, Any]] = (),
+                 rows: Sequence[Mapping[str, Any]] = (), call_lists: Sequence[Mapping[str, Any]] = (),
+                 operators: Sequence[str] = (), owner: str = "",
+                 notice: tuple[str, str] | None = None) -> str:
+    """Today: who to call next, and where the call lists stand. The rows are
+    the master list's, so the order here is the order there."""
+    from urllib.parse import urlencode
+
+    from app.console import leads
+
+    owner = owner if owner in operators else ""
+    mine = leads.apply(rows, leads.Filters(owner=owner))
+    counts = leads.counts(mine)
+
+    def on_list(**params: str) -> str:
+        query = {**params, **({"owner": owner} if owner else {})}
+        return "/console/leads" + (f"?{urlencode(query)}" if query else "")
+
+    tiles = [
+        ("Callbacks due", counts["callbacks_due"], "today or overdue", on_list(status="callback")),
+        ("Calls to log", counts["needs_outcome"], "picked up, no outcome yet", on_list(tab="action")),
+        ("Ready to call", counts["ready"], "new and audited", on_list(status="new", tab="all")),
+        ("Calls booked", counts["call_booked"], "follow up by hand", on_list(status="call_booked", tab="all")),
     ]
+    queue = [r for r in mine if r["attention"] or r["ready"]]
+    owner_links = [("Everyone", "/console", not owner)]
+    owner_links += [(o, f"/console?{urlencode({'owner': o})}", owner == o) for o in operators]
     jobs_vm = [{
         "job_id": j.get("job_id"), "label": j.get("label") or j.get("kind") or "",
         "status": j.get("status", ""),
         "latest": (j.get("log") or [{}])[-1].get("line", ""),
     } for j in active_jobs]
-    # Helper output built here, in Python, is already escaped once. Mark it so
-    # the template does not escape it again.
-    sweeps_vm = [{
-        "batch_id": b.get("batch_id"), "label": Markup(scan_label(b)),
-        "total": b.get("total", 0), "done": b.get("done", 0),
-        "bar": Markup(progress_bar(b.get("done", 0), b.get("total", 0))),
-        "latest": b.get("latest") or "",
-        "latest_iso": (b.get("latest_at").isoformat() if hasattr(b.get("latest_at"), "isoformat") else ""),
-        "pct": round(100 * int(b.get("done") or 0) / int(b.get("total") or 1)),
-    } for b in recent[:6]]
-    return _render("overview.html", title="Overview", active="overview", csrf=csrf,
+    if not rows:
+        empty_note = "No leads yet. Run a city and the roofers worth calling land here."
+    elif owner:
+        empty_note = f"Nothing waiting on {owner}. Pick up leads from a call list or the master list."
+    else:
+        empty_note = "Nothing waiting. Every lead has an outcome, or is not audited yet."
+    return _render("overview.html", title="Today", active="overview", csrf=csrf,
                    badges={"jobs": len(active_jobs)} if active_jobs else {},
-                   markets=list(markets), kpis=kpis, jobs=jobs_vm, sweeps=sweeps_vm,
-                   notice=notice)
+                   tiles=tiles, call_next=queue[:CALL_NEXT], more=max(0, len(queue) - CALL_NEXT),
+                   more_href=on_list(tab="all"), call_lists=list(call_lists), owner_links=owner_links,
+                   jobs=jobs_vm, empty_note=empty_note, pain_pill=PAIN_PILL, notice=notice)
 
 
 def render_add(*, q: str, matches: Sequence[Mapping[str, Any]], error: str, csrf: str,
@@ -631,7 +642,7 @@ def render_batch(batch_id: str, rows: Sequence[Mapping[str, Any]],
                  counts: Mapping[str, int] | None = None,
                  sweep_label: str | None = None,
                  excluded: Sequence[Mapping[str, Any]] = (),
-                 excluded_known: bool = True) -> str:
+                 excluded_known: bool = True, is_lead_list: bool = False) -> str:
     """The call list: one sweep's prospects in call order, under tabs."""
     from app.console import calllist
 
@@ -694,7 +705,10 @@ def render_batch(batch_id: str, rows: Sequence[Mapping[str, Any]],
                    sweep_label=sweep_label or batch_id, notice=notice,
                    excluded=excluded_vm, excluded_known=excluded_known,
                    undrafted=sum(1 for r in rows if not r.get("findings_status") and not r.get("report_slug")),
-                   export_href=f"/console/batches/{esc(batch_id)}/export.csv?tab={tab}")
+                   export_href=f"/console/batches/{esc(batch_id)}/export.csv?tab={tab}",
+                   # A city run's leads are worked on the master list; this
+                   # page is its audit tools. Say where the calling happens.
+                   leads_href=f"/console/leads?run={esc(batch_id)}" if is_lead_list else "")
 
 
 def _sweep_state(b: Mapping[str, Any]) -> tuple[str, str]:
@@ -1635,8 +1649,9 @@ def render_call_lists(lists: Sequence[Mapping[str, Any]], *, csrf: str,
                    lists=lists, statuses=[s for s in leads.STATUSES if s.key != "do_not_contact"])
 
 
-def render_lead_lists(runs: Sequence[Mapping[str, Any]], *, csrf: str,
+def render_lead_lists(runs: Sequence[Mapping[str, Any]], *, csrf: str, markets: Sequence[str] = (),
                       notice: tuple[str, str] | None = None) -> str:
-    """One row per city run: what it found, and how it split."""
+    """Where prospecting starts: the form that runs a city, and one row per
+    run with what it found and how it split."""
     return _render("leadlists.html", title="Lead lists", active="leadlists", csrf=csrf, notice=notice,
-                   runs=runs)
+                   runs=runs, markets=list(markets))

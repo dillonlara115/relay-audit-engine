@@ -22,6 +22,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from app import outreach, painpoint
 from app.scoring import SEGMENT_PRIORITY, UNSEGMENTED_PRIORITY
+from app.tools.phones import parse_phone
 
 
 @dataclass(frozen=True)
@@ -348,6 +349,8 @@ def _row(pid: str, prospect: Mapping[str, Any], sequence: Mapping[str, Any] | No
                  "excerpt": excerpt[:90] + ("..." if len(excerpt) > 90 else ""),
                  "when": _stamp(last_reply.get("received_at"))}
 
+    raw_phone = str(prospect.get("gbp_phone") or "")
+    parsed_phone = parse_phone(raw_phone) if raw_phone else None
     pain, overridden = painpoint.effective((audit or {}).get("pain_point"), deal.get("pain_override"))
     scores = (audit or {}).get("scores") or {}
     segment = (audit or {}).get("segment")
@@ -358,9 +361,10 @@ def _row(pid: str, prospect: Mapping[str, Any], sequence: Mapping[str, Any] | No
         "name": str(prospect.get("business_name") or "Unknown business"),
         "city": str(prospect.get("city") or ""),
         "market_id": market_id, "market": market_label(market_id) if market_id else "",
-        "phone": str(prospect.get("gbp_phone") or ""),
-        # What a tel: link dials. The +1 form when we have it.
-        "tel": str(prospect.get("phone_e164") or prospect.get("gbp_phone") or ""),
+        # The number as people read it, and what a tel: link dials: the +1
+        # form whenever the number parses, whatever Google's formatting was.
+        "phone": parsed_phone.national if parsed_phone else raw_phone,
+        "tel": str(prospect.get("phone_e164") or (parsed_phone.e164 if parsed_phone else raw_phone)),
         "maps_uri": str(prospect.get("maps_uri") or ""),
         "website": str(prospect.get("website_url") or ""),
         "segment": segment,
@@ -379,7 +383,8 @@ def _row(pid: str, prospect: Mapping[str, Any], sequence: Mapping[str, Any] | No
         "callback_label": callback_on.strftime("%b %d") if callback_on else "",
         "callback_due": callback_due, "needs_outcome": needs_outcome,
         # New, audited, and nothing in the way: the pool to call from.
-        "ready": status.key == "new" and audit is not None and not prospect.get("suppressed"),
+        "ready": (status.key == "new" and audit is not None and not needs_outcome
+                  and not prospect.get("suppressed")),
         "note": _latest_note(deal),
         "pain": pain or "", "pain_label": painpoint.SHORT.get(pain or "", ""),
         "pain_overridden": overridden, "pain_choice": pain if overridden else "auto",
@@ -565,7 +570,10 @@ def columns(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 def run_label(batch: Mapping[str, Any]) -> str:
     """Pueblo, CO · Dec 02"""
     when = _stamp(batch.get("created_at"))
-    return " · ".join(x for x in (str(batch.get("market") or "City run"), when) if x)
+    market = str(batch.get("market") or "City run")
+    if market.islower():   # typed as "trinidad"; read it as a place name
+        market = market.title()
+    return " · ".join(x for x in (market, when) if x)
 
 
 def options(rows: Sequence[Mapping[str, Any]], operators: Sequence[str],

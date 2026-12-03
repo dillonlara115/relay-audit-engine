@@ -130,10 +130,9 @@ def test_a_failed_lookup_is_a_line_not_a_500(client, lookup, monkeypatch):
     assert r.status_code == 200 and "Google Maps did not answer" in r.text
 
 
-def test_the_overview_and_nav_lead_here(client, lookup):
+def test_the_nav_leads_here_from_every_screen(client, lookup):
     sign_in(client)
-    page = client.get("/console").text
-    assert 'action="/console/add"' in page and 'href="/console/add"' in page
+    assert 'href="/console/add"' in client.get("/console").text
 
 
 # ── Adding ────────────────────────────────────────────────────────────────────
