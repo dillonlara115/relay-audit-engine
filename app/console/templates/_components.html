@@ -9,6 +9,14 @@
 </div>
 {%- endmacro %}
 
+{#- A section's title with its one link or action beside it. -#}
+{% macro section_header(title, primary_html=None, id=None) -%}
+<div class="pagehead section"{% if id %} id="{{ id }}"{% endif %}>
+  <div><h2>{{ title }}</h2></div>
+  {% if primary_html %}<div class="primary">{{ primary_html }}</div>{% endif %}
+</div>
+{%- endmacro %}
+
 {% macro kpi(label, value, context=None) -%}
 <div class="kpi"><div class="l">{{ label }}</div><div class="n">{{ value }}</div>{% if context %}<div class="c">{{ context }}</div>{% endif %}</div>
 {%- endmacro %}

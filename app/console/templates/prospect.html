@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% from "_components.html" import page_header, kpi, pill, table_wrap, empty_row, modal_open, modal_close, modal_backdrop %}
 {% from "_outreach.html" import outreach_card %}
-{% from "_scripts.html" import insert_variables, copy_button, send_confirm, modals, status_confirm, issue_detail %}
+{% from "_leads.html" import call_button, pain_pill_for, lead_status, work_dialog with context %}
+{% from "_scripts.html" import insert_variables, copy_button, send_confirm, modals, issue_detail, work_panel %}
 {% macro finding_form(action, saw, means, fix, label, note) -%}
 <form class="finding-form" method="post" action="{{ action }}">
   {{ csrf_field(csrf) }}
@@ -14,7 +15,9 @@
 {% block body %}
 {#- Rare and destructive actions live behind More, away from the next step. -#}
 {% set header_actions %}
-  {{ modal_open("callnotes", "Call notes", "phone") }}
+  {% if lead.tel and not lead.suppressed %}<a class="btn btn-sm btn-primary call" href="tel:{{ lead.tel }}" aria-label="Call {{ p.name }}">{{ icon("phone") }} {{ lead.phone }}</a>{% endif %}
+  {% if not lead.suppressed %}<button type="button" class="btn btn-sm" data-work="{{ p.prospect_id }}" aria-haspopup="dialog">{{ icon("check") }} Log outcome</button>{% endif %}
+  {{ modal_open("callnotes", "Call notes", "file") }}
   {{ modal_open("evidence", "Screenshots", "file", pill("dim", evidence_count ~ "") if evidence_count else None) }}
   <details class="popover more-menu dropdown dropdown-end">
     <summary aria-label="More actions">{{ icon("more") }} More</summary>
@@ -39,7 +42,13 @@
 {% endset %}
 {% set lede %}{{ p.lede }}{% if p.audited %} &middot; Audited {{ p.audited }}{% endif %}{% endset %}
 {{ page_header(p.name, lede, primary_html=header_actions,
-               crumbs=[("/console/batches", "Sweeps"), ("/console/batches/" ~ p.batch_id, p.sweep_label), (None, p.name)]) }}
+               crumbs=[("/console/leads", "Master list"), ("/console/batches/" ~ p.batch_id, p.sweep_label), (None, p.name)]) }}
+
+<nav class="windows jump" aria-label="On this page">
+  <span>Jump to</span>
+  <a href="#lead">Lead</a><a href="#findings">Findings</a><a href="#on-report">Report</a>
+  <a href="#technical">Technical</a><a href="#reach">Local reach</a><a href="#checks">Checks</a>
+</nav>
 
 <div class="kpis">
   {{ kpi("Found", p.scores.found, "of 30") }}
@@ -62,38 +71,16 @@
 
 {#- The report flow: every stage in order, and the one thing to do next.
     Every stage's action lives here, so nothing has to be hunted for. -#}
-<section class="card wf" aria-labelledby="wf-title">
+<section class="card wf" id="lead" aria-labelledby="wf-title">
   <div class="wf-head">
     <h2 id="wf-title">Report and outreach</h2>
     <div class="wf-tools">
-      <form method="post" action="/console/leads/{{ p.prospect_id }}/status" class="stage-form"
-            data-name="{{ p.name }}" onsubmit="return statusConfirm(this)">
-        {{ csrf_field(csrf) }}
-        <span class="muted text-sm whitespace-nowrap">Status</span>
-        <select name="status" class="select select-sm" aria-label="Status for {{ p.name }}">
-          {% for k, label in wf.statuses %}<option value="{{ k }}"{% if k == wf.status %} selected{% endif %}>{{ label }}</option>{% endfor %}
-        </select>
-        <button class="btn btn-sm" type="submit">Set</button>
-      </form>
-      {% if wf.operators %}
-      <form method="post" action="/console/leads/{{ p.prospect_id }}/owner" class="stage-form">
-        {{ csrf_field(csrf) }}
-        <span class="muted text-sm whitespace-nowrap">Owner</span>
-        <select name="owner" class="select select-sm" aria-label="Owner of {{ p.name }}">
-          <option value=""{% if not wf.owner %} selected{% endif %}>Nobody</option>
-          {% for o in wf.operators %}<option value="{{ o }}"{% if o == wf.owner %} selected{% endif %}>{{ o }}</option>{% endfor %}
-        </select>
-        <button class="btn btn-sm" type="submit">Set</button>
-      </form>
-      {% endif %}
-      <form method="post" action="/console/leads/{{ p.prospect_id }}/pain" class="stage-form">
-        {{ csrf_field(csrf) }}
-        <span class="muted text-sm whitespace-nowrap">Pain</span>
-        <select name="pain" class="select select-sm" aria-label="Primary pain for {{ p.name }}">
-          {% for k, label in wf.pain_choices %}<option value="{{ k }}"{% if k == wf.pain_choice %} selected{% endif %}>{% if k == "auto" %}Automatic{% if wf.pain and wf.pain_choice == "auto" %} ({{ wf.pain_labels[wf.pain] }}){% endif %}{% else %}{{ label }}{% endif %}</option>{% endfor %}
-        </select>
-        <button class="btn btn-sm" type="submit">Set</button>
-      </form>
+      {#- Where this lead stands, read only. It is set in the call panel,
+          the same one the lists open. -#}
+      <span class="lead-line">{{ lead_status(lead) }}
+        <span class="muted text-sm">{{ lead.owner or "No owner" }}</span>
+        {{ pain_pill_for(lead) }}</span>
+      {% if not lead.suppressed %}<button type="button" class="btn btn-sm" data-work="{{ p.prospect_id }}" aria-haspopup="dialog">Update</button>{% endif %}
       {{ modal_open("outreach", "Outreach", "mail", pill(o.state[0], o.state[1])) }}
     </div>
   </div>
@@ -382,6 +369,22 @@
 </tbody>{% endcall %}
 {% endif %}
 
+<section id="checks" aria-label="Checks">
+{% for section in sections %}
+<h2>{{ section.title }}</h2>
+<div class="muted mb-2">{{ section.sub }}</div>
+{% call table_wrap() %}
+<thead><tr><th data-sort="code">Code</th><th data-sort="check">Check</th><th data-sort="result">Result</th><th data-sort="points">Points</th><th>Note</th></tr></thead>
+<tbody>
+{% for c in section.rows %}
+<tr class="checkrow" data-sort_points="{{ c.points_awarded }}"><td>{{ c.code }}</td><td>{{ c.title }}</td>
+<td class="{{ c.cls }}">{{ c.result }}</td>
+<td class="num">{{ c.points }}</td><td>{{ c.note }}</td></tr>
+{% endfor %}
+</tbody>{% endcall %}
+{% endfor %}
+</section>
+
 <dialog class="modal" id="callnotes" aria-labelledby="callnotes-title">
   <div class="modal-box">
   <div class="pagehead">
@@ -469,21 +472,8 @@
 {{ modals() }}
 {{ insert_variables() }}
 {{ send_confirm() }}
-{{ status_confirm(wf.stops_email) }}
 {{ copy_button() }}
-
-{% for section in sections %}
-<h2>{{ section.title }}</h2>
-<div class="muted mb-2">{{ section.sub }}</div>
-{% call table_wrap() %}
-<thead><tr><th data-sort="code">Code</th><th data-sort="check">Check</th><th data-sort="result">Result</th><th data-sort="points">Points</th><th>Note</th></tr></thead>
-<tbody>
-{% for c in section.rows %}
-<tr class="checkrow" data-sort_points="{{ c.points_awarded }}"><td>{{ c.code }}</td><td>{{ c.title }}</td>
-<td class="{{ c.cls }}">{{ c.result }}</td>
-<td class="num">{{ c.points }}</td><td>{{ c.note }}</td></tr>
-{% endfor %}
-</tbody>{% endcall %}
-{% endfor %}
+{{ work_dialog() }}
+{{ work_panel() }}
 
 {% endblock %}

@@ -443,6 +443,12 @@ def contact_cell(contacts: Sequence[Mapping[str, Any]]) -> str:
             f'{esc(_CONTACT_LABEL.get(status, status))}</span>{via}{extra}')
 
 
+# Pill kind to daisyUI badge, as in _components.html. One vocabulary.
+_PILL_BADGE = {"ok": "badge-success", "warn": "badge-warning", "bad": "badge-error",
+               "dim": "badge-ghost", "tint": "badge-secondary", "info": "badge-info",
+               "running": "badge-primary"}
+
+
 def outreach_cell(sequence: Mapping[str, Any] | None, *, prospect_id: str,
                   audit_id: str | None, csrf: str, can_start: bool) -> str:
     """Where this prospect sits in the four-email sequence, as a pill.
@@ -458,7 +464,8 @@ def outreach_cell(sequence: Mapping[str, Any] | None, *, prospect_id: str,
     href = f"/console/audits/{esc(audit_id or '')}#outreach"
 
     def pill(kind: str, text: str) -> str:
-        return f'<a class="pill {kind}" href="{href}">{esc(text)}</a>'
+        # The same soft badge the pill macro draws, as a link.
+        return f'<a class="badge badge-soft {_PILL_BADGE.get(kind, "badge-ghost")} pill {kind}" href="{href}">{esc(text)}</a>'
 
     if not sequence:
         return pill("tint", "Due: first email") if can_start else pill("dim", "Not started")
@@ -1251,8 +1258,7 @@ REPORT_FLOW_STEPS = ("Draft findings", "Choose three", "Publish report", "First 
 
 def report_flow(*, audit_id: str, findings_status: str | None, report_slug: str,
                 o: Mapping[str, Any], csrf: str, deal: Mapping[str, Any] | None = None,
-                prospect: Mapping[str, Any] | None = None, audit_pain: str | None = None,
-                operators: Sequence[str] = ()) -> dict[str, Any]:
+                prospect: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Where this prospect is in draft, choose, publish, email, follow up,
     and the one thing to do next. The page puts this at the top so the next
     step is never somewhere the operator has to remember."""
@@ -1327,7 +1333,6 @@ def report_flow(*, audit_id: str, findings_status: str | None, report_slug: str,
 
     # A status set by hand outranks the ledger: once a call is booked, the
     # next thing is a conversation, not another email.
-    from app import painpoint
     from app.console import leads as _leads
     status = _leads.status_of(deal or {}, prospect or {})
     if status in _leads.STOPS_EMAIL:
@@ -1350,12 +1355,7 @@ def report_flow(*, audit_id: str, findings_status: str | None, report_slug: str,
               "sub": subs.get(i, "")}
              for i, label in enumerate(REPORT_FLOW_STEPS)]
     return {"steps": steps, "stage": stage, "next": nxt,
-            "status": status, "statuses": [(x.key, x.label) for x in _leads.STATUSES],
-            "stops_email": sorted(_leads.STOPS_EMAIL),
-            "owner": str((deal or {}).get("owner") or ""), "operators": list(operators),
-            "pain": painpoint.effective(audit_pain, (deal or {}).get("pain_override"))[0] or "",
-            "pain_choice": (deal or {}).get("pain_override") or "auto",
-            "pain_choices": painpoint.CHOICES, "pain_labels": painpoint.LABELS}
+            "status": status}
 
 
 def render_audit(*, audit: Mapping[str, Any], prospect: Mapping[str, Any],
@@ -1384,7 +1384,7 @@ def render_audit(*, audit: Mapping[str, Any], prospect: Mapping[str, Any],
 
     # ── header ────────────────────────────────────────────────────────────
     website = prospect.get("website_url") or "#"
-    lede = (f'{esc(prospect.get("city") or "")} &middot; {esc(prospect.get("gbp_phone") or "")} &middot; '
+    lede = (f'{esc(prospect.get("city") or "")} &middot; '
             f'<a href="{esc(website)}" target="_blank" rel="noopener noreferrer">'
             f'{esc(prospect.get("domain") or "no website")}</a>')
     if prospect.get("maps_uri"):
@@ -1402,7 +1402,7 @@ def render_audit(*, audit: Mapping[str, Any], prospect: Mapping[str, Any],
 
     p_vm = {
         "audit_id": audit_id, "prospect_id": prospect_id, "name": name,
-        "batch_id": audit.get("batch_id") or "", "sweep_label": sweep_label or "Call list",
+        "batch_id": audit.get("batch_id") or "", "sweep_label": sweep_label or "Sweep",
         "lede": Markup(lede),
         "scores": {k: scores.get(k, 0) for k in ("found", "chosen", "booked", "total")},
         "chip": Markup(chip(audit.get("segment"))), "band": audit.get("band") or "",
@@ -1530,8 +1530,12 @@ def render_audit(*, audit: Mapping[str, Any], prospect: Mapping[str, Any],
                             quo_from=quo_from)
     wf = report_flow(audit_id=audit_id, findings_status=state if findings else None,
                      report_slug=str(audit.get("report_slug") or ""), o=o_vm, csrf=csrf,
-                     deal=deal, prospect=prospect, audit_pain=audit.get("pain_point"),
-                     operators=operators)
+                     deal=deal, prospect=prospect)
+    # The same row the lists show, so the page and the list never disagree
+    # about this lead's status, pain or the number to dial.
+    from app.console import leads as _leads_mod
+    lead = _leads_mod.one(prospect_id, prospect=prospect, audits=[{**audit, "audit_id": audit_id}],
+                          sequence=sequence, touches=list(touches), replies=list(replies), deal=deal)
     from app import outreach as _outreach
     from app.console import callnotes
     notes = callnotes.build(prospect=prospect, audit=audit, checks=checks, definitions=definitions,
@@ -1539,7 +1543,8 @@ def render_audit(*, audit: Mapping[str, Any], prospect: Mapping[str, Any],
                             report_url=report_url, intent_labels=_outreach.INTENT_LABELS)
 
     tech = technical_view(audit, prospect, evidence or ())
-    return _render("prospect.html", title=name, active="batches", csrf=csrf, tech=tech,
+    return _render("prospect.html", title=name, active="leads", csrf=csrf, tech=tech, lead=lead,
+                   pain_pill=PAIN_PILL,
                    reach=reach_view(audit, prospect, evidence or ()), cautions=cautions_view(audit),
                    rp=report_parts_view(audit, evidence or (), report_url=report_url),
                    evidence_count=len(list(evidence or ())),

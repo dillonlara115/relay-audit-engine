@@ -719,14 +719,29 @@ def _prospect(deal=None, prospect=None, operators=()):
                               evidence=[], csrf="t", deal=deal, operators=operators)
 
 
-def test_the_prospect_page_sets_status_owner_and_pain():
-    page = _prospect(operators=("Dillon",))
-    assert 'action="/console/leads/p1/status"' in page and '<option value="new" selected>' in page
-    assert 'action="/console/leads/p1/owner"' in page and '<option value="Dillon">' in page
-    assert 'action="/console/leads/p1/pain"' in page and "Automatic (Phone / AI voicemail)" in page
+def test_the_prospect_page_shows_where_the_lead_stands_and_opens_the_panel():
+    page = _prospect(operators=("Dillon",), prospect={"gbp_phone": "(719) 555-0100"})
+    assert 'action="/console/leads/p1/' not in page, "status, owner and pain are set in the panel"
+    assert page.count('data-work="p1"') == 2, "Log outcome in the header, Update on the lead line"
+    assert 'href="tel:+17195550100"' in page and 'aria-label="Call Patriot Roofing"' in page
+    assert '<dialog class="modal" id="work"' in page
+    assert ">New</span>" in page and "No owner" in page and ">Phone</span>" in page
+    assert 'href="/console/leads">Master list</a>' in page, "the way back is the list you call from"
+
+
+def test_the_prospect_page_has_a_way_down_its_own_length():
+    page = _prospect()
+    for anchor in ("lead", "findings", "on-report", "technical", "reach", "checks"):
+        assert f'href="#{anchor}"' in page and f'id="{anchor}"' in page, anchor
+    assert page.index('id="checks"') < page.index('id="callnotes"'), "checks are a section, not an afterthought"
 
 
 def test_a_status_that_ends_talks_replaces_the_next_email_prompt():
     page = _prospect(deal={"status": "call_booked", "owner": "Dillon"}, operators=("Dillon",))
     assert "Status: Call booked" in page and "Write email" not in page
-    assert '<option value="call_booked" selected>' in page and '<option value="Dillon" selected>' in page
+    assert ">Call booked</span>" in page and ">Dillon</span>" in page
+
+
+def test_a_suppressed_prospect_page_offers_no_call_and_no_outcome():
+    page = _prospect(prospect={"gbp_phone": "(719) 555-0100", "suppressed": True})
+    assert "tel:" not in page and 'data-work="p1"' not in page

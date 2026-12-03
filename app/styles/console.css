@@ -125,6 +125,13 @@
   .pagehead { @apply flex flex-row items-start justify-between gap-4 flex-wrap mb-1; }
   .pagehead > div:first-child { @apply flex-1 min-w-[280px]; }
   .pagehead .primary { @apply mt-1.5 flex flex-row gap-2 items-center shrink-0; }
+  /* A section's heading inside a page: the link beside it sits on its line. */
+  .pagehead.section { @apply mt-8 items-baseline; }
+  .pagehead.section h2 { @apply mt-0; }
+  .pagehead.section .primary { @apply mt-0; }
+  /* The links that jump down a long page stay in reach while it scrolls. */
+  .windows.jump { @apply lg:sticky lg:top-0 lg:z-20 bg-base-200 py-2 mb-2; }
+  .lead-line { @apply inline-flex flex-wrap items-center gap-2; }
   .crumbs { @apply text-sm text-ink2 mb-1.5; }
   .crumbs a { @apply text-ink2; }
   .crumbs span { @apply mx-1.5; }
@@ -137,7 +144,6 @@
 
   /* Cards and banners. */
   .card { @apply bg-base-100 border border-line rounded-box px-5 py-4 mb-3.5 block; }
-  .grid2 { @apply grid gap-3.5; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); }
   .banner { @apply alert alert-warning alert-soft mb-3.5 text-[0.95rem] border-l-4 border-l-primary block; }
   .banner form { @apply block mt-2; }
   .finding { @apply border border-line border-l-4 border-l-primary bg-base-100 rounded-box px-4 py-3.5 mb-3; }
@@ -178,7 +184,6 @@
   input[type=number].input { @apply max-w-40; }
   /* flex-row on purpose: daisyUI's .card is a column, and a card that is
      also an action bar stacked every control down the middle. */
-  .actions { @apply flex flex-row flex-wrap items-center gap-2; }
   .rowact { @apply whitespace-nowrap text-right; }
   tr.current td { @apply bg-base-200; }
   .pass { @apply text-success font-semibold; }
@@ -375,8 +380,8 @@
   .lastc { @apply inline-flex items-center gap-1.5 text-sm whitespace-nowrap; }
   .lastc .ic { @apply w-4 h-4 text-ink2; }
   .nextstep { @apply text-sm; }
-  td.c-next { @apply min-w-44; }
-  td.c-lead { @apply min-w-52; }
+  td.c-next { @apply min-w-36; }
+  td.c-lead { @apply min-w-40; }
   .nextstep.attention { @apply text-ember font-semibold; }
   .excerpt { @apply text-sm text-ink2 mt-0.5 max-w-xs; }
   tr.attention td:first-child { box-shadow: inset 3px 0 0 var(--color-primary); }
@@ -535,6 +540,16 @@
 .windows a.on { --btn-color: var(--color-base-100); border-color: var(--color-primary); color: var(--color-ember); }
 .modal-box.work-box { max-width: 1040px; width: calc(100vw - 32px); }
 .btn.work-jump { display: none; }
+/* A list of leads fits a desk screen, so its header can follow the page down
+   it. Clipping, unlike scrolling, leaves the header free to stick. */
+@media (min-width: 1400px) {
+  .rowcards .table-wrap { overflow: clip; }
+}
+/* A header with several actions lets them wrap on a narrow screen instead
+   of pushing the page sideways. */
+@media (max-width: 900px) {
+  .pagehead .primary { flex-wrap: wrap; flex-shrink: 1; }
+}
 @media (max-width: 640px) {
   .btn.work-jump { display: inline-flex; }
   .modal-box.work-box { width: 100vw; max-width: none; height: 100dvh; max-height: none; border-radius: 0; }

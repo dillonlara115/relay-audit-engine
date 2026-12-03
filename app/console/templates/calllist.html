@@ -8,7 +8,7 @@
                crumbs=[("/console/batches", "Sweeps"), (None, sweep_label)]) }}
 
 {% if leads_href %}
-<p class="muted">This sweep is a lead list. <a href="{{ leads_href }}">Call from it on the master list</a>; this page is for drafting findings, finding emails, and the roofers the gate ruled out.</p>
+<p class="muted mb-3">This sweep is a lead list. <a href="{{ leads_href }}">Call from it on the master list</a>; this page is for drafting findings, finding emails, and the roofers the gate ruled out.</p>
 {% endif %}
 
 {% if progress %}
@@ -43,7 +43,7 @@
 
 <div class="tabs-row" role="tablist">
   {% for slug, label, count in tabs %}
-  <a role="tab" class="tab {{ 'tab-active on' if slug == tab else '' }}" href="?tab={{ slug }}">{{ label }} <b>{{ count }}</b></a>
+  <a role="tab" class="tab {{ 'tab-active on' if slug == tab else '' }}" href="?tab={{ slug }}"{% if slug == tab %} aria-selected="true"{% endif %}>{{ label }} <b>{{ count }}</b></a>
   {% endfor %}
 </div>
 

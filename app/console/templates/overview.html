@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_components.html" import page_header, pill, table_wrap, empty_row %}
+{% from "_components.html" import page_header, section_header, pill, table_wrap, empty_row %}
 {% from "_leads.html" import lead_name, call_button, pain_pill_for, lead_status, work_dialog with context %}
 {% from "_scripts.html" import work_panel %}
 {% block body %}
@@ -42,10 +42,7 @@
 </div>
 {% if more %}<p class="muted text-sm"><a href="{{ more_href }}">{{ more }} more on the master list</a></p>{% endif %}
 
-<div class="pagehead mt-6">
-  <h2>Call lists</h2>
-  <div class="primary"><a href="/console/leads">Build one from the master list</a></div>
-</div>
+{{ section_header("Call lists", '<a href="/console/leads">Build one from the master list</a>'|safe) }}
 {% call table_wrap(sortable=false) %}
 <thead><tr><th>Call list</th><th class="num">Leads</th><th class="num">Need action</th><th class="num">Callbacks due</th><th class="num">Not called yet</th></tr></thead>
 <tbody>

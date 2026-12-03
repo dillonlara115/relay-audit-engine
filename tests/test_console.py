@@ -2019,6 +2019,7 @@ def test_the_outreach_cell_is_a_pill_that_links_to_the_prospect_page():
                                can_start=True)
     assert 'href="/console/audits/a1#outreach"' in cell
     assert "<form" not in cell and "log-touch" not in cell
+    assert 'class="badge badge-soft' in cell, "styled like every other pill, not a bare link"
     assert "1 of 4 sent" in cell
 
 
@@ -2442,7 +2443,7 @@ def test_the_excluded_tab_lists_gated_out_prospects_with_their_reasons():
     assert 'title="25+ Google reviews: 18 reviews"' in page
     assert "Open Google profile" in page
     assert 'data-sort="found"' not in page, "no score columns on the excluded table"
-    assert 'href="?tab=excluded">Excluded <b>2</b>' in page
+    assert 'href="?tab=excluded" aria-selected="true">Excluded <b>2</b>' in page
 
 
 def test_the_excluded_tab_distinguishes_empty_from_unknown():

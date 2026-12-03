@@ -284,24 +284,6 @@ function sendConfirm(form) {
 </script>
 {%- endmacro %}
 
-{#- Some statuses close the email sequence, and Do not contact suppresses
-    for good. Say so before it happens. Forms opt in with
-    onsubmit="return statusConfirm(this)" and data-name. -#}
-{% macro status_confirm(stops_email) -%}
-<script>
-  var STOPS_EMAIL = {{ stops_email|tojson }};
-  function statusConfirm(form) {
-    var sel = form.elements.status;
-    if (!sel || STOPS_EMAIL.indexOf(sel.value) === -1) return true;
-    var label = sel.options[sel.selectedIndex].text;
-    var who = form.dataset.name || 'the ticked leads';
-    if (sel.value === 'do_not_contact')
-      return confirm('Mark ' + who + ' Do not contact? This suppresses them for good and stops any follow-up emails. There is no undo here.');
-    return confirm('Move ' + who + ' to ' + label + '? Any follow-up emails still scheduled will stop.');
-  }
-</script>
-{%- endmacro %}
-
 {#- Dialogs. A button with data-open shows the dialog of that id; Escape,
     the close button and a click on the backdrop close it. A redirect that
     lands on #outreach or #text (the send and log routes do) opens the
