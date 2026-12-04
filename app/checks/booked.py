@@ -15,6 +15,7 @@ import re
 from typing import Iterable
 
 from app.checks.base import AuditContext, CheckResult, check, result, skip
+from app.tools import stack
 
 # ── B1 self-serve booking ─────────────────────────────────────────────────────
 
@@ -46,11 +47,46 @@ TEXT_PHRASES = ("text us", "call or text", "text or call", "send us a text",
 
 # ── B4 live chat ──────────────────────────────────────────────────────────────
 
+# Matched against the page source, the rendered page and the hosts the page
+# loaded from. Each needle names the chat product itself, not a company's other
+# tools: HubSpot's tracking script is on many sites without chat, so HubSpot
+# counts only when its chat loader (usemessages.com) is there, and LeadConnector
+# counts only for its chat widget, not its forms or calendars.
 CHAT_WIDGETS = ("tawk.to", "livechatinc", "livechat.com", "intercom.io", "intercomcdn",
                 "drift.com", "driftt.com", "tidio", "crisp.chat", "smartsupp",
-                "zopim", "zendesk", "chatra", "purechat", "olark", "hubspot",
+                "zopim", "zendesk", "chatra", "purechat", "olark", "js.usemessages.com",
                 "facebook.com/plugins/customerchat", "connect.facebook.net/en_us/sdk/xfbml.customerchat",
-                "podium.com", "birdeye.com", "signpost.com", "gorgias")
+                "podium.com", "birdeye.com", "signpost.com", "gorgias",
+                # Found on real roofer sites the list above missed (Dec 2026 sample).
+                "leadconnector-chat-widget", "<chat-widget",
+                "xapp.ai", "predictivesalesai", "psai-comm-widget", "chatsimple.ai",
+                "11x.ai", "voice-widget-11x", "sotellus-chat", "chat-widget.sotellus.com",
+                "chatwidget.ruby.com",
+                # Common chat products for local service businesses.
+                "apexchat", "ngageics", "salesiq.zoho", "freshchat", "jivosite",
+                "userlike", "liveperson", "lpsnmedia.net", "chatbase.co", "botpress",
+                "voiceflow", "leadferno")
+
+# Only proof when the page actually loaded from them. In markup they turn up
+# in places that load nothing: a broken copy of the snippet pasted into a link,
+# or a connection hint. Measured: two of fourteen matches were exactly that.
+CHAT_HOSTS = ("widgets.leadconnectorhq.com",)
+
+# Hints that tell a browser to connect early. They name a host and load
+# nothing from it, so a vendor named only here is not on the page.
+_HINT_LINK = re.compile(
+    r"<link[^>]*rel=[\"']?(?:dns-prefetch|preconnect|prefetch|preload)[^>]*>", re.I)
+
+# A chat window built in house, or from a product not listed above, still has
+# to call itself something. Read from the rendered page's iframes, web
+# components and chat-named elements (renderer collectWidgets).
+_CHAT_NAME = re.compile(r"chat(?!tanooga)|messenger|webchat", re.I)
+# Links that open the phone, mail or texts are not a chat window, whatever
+# their buttons are called. Texting counts under B3.
+_NOT_CHAT_HREF = ("tel:", "mailto:", "sms:")
+# Elementor's floating contact buttons call every platform a "chat button",
+# including a plain phone link, so its container says nothing on its own.
+_GENERIC_CONTACT_BUTTONS = "e-contact-buttons"
 
 # ── B5 response promise ───────────────────────────────────────────────────────
 
@@ -97,6 +133,70 @@ def _first_in(haystack: str, needles: Iterable[str]) -> str | None:
     return None
 
 
+def _usable_render(ctx: AuditContext) -> object | None:
+    render = ctx.render
+    return render if render is not None and getattr(render, "usable", False) else None
+
+
+def _fingerprint(ctx: AuditContext, needles: Iterable[str],
+                 hosts_only: Iterable[str] = ()) -> tuple[str | None, str | None]:
+    """The first vendor needle found, and where.
+
+    Three places, because widgets arrive late: the page source we crawled, the
+    page after its scripts ran, and the hosts it loaded from. A chat window
+    added by a tag manager, or drawn in its own frame, is only in the last two.
+    """
+    needles = tuple(needles)
+    hit = _first_in(_HINT_LINK.sub("", ctx.site.html), needles)
+    if hit:
+        return hit, "source"
+    render = _usable_render(ctx)
+    if render is None:
+        return None, None
+    hit = _first_in(_HINT_LINK.sub("", (getattr(render, "html", "") or "").lower()), needles)
+    if hit:
+        return hit, "rendered"
+    hosts = " ".join(getattr(render, "request_hosts", ()) or ()).lower()
+    hit = _first_in(hosts, needles + tuple(hosts_only))
+    if hit:
+        return hit, "loaded"
+    return None, None
+
+
+def _chat_element(ctx: AuditContext) -> str | None:
+    """A rendered element that names itself a chat window, described briefly."""
+    render = _usable_render(ctx)
+    if render is None:
+        return None
+    for w in getattr(render, "widgets", ()) or ():
+        href = str(w.get("href") or "").strip().lower()
+        if href.startswith(_NOT_CHAT_HREF):
+            continue
+        cls = str(w.get("cls") or "")
+        if _GENERIC_CONTACT_BUTTONS in cls:
+            continue
+        tag = str(w.get("tag") or "")
+        named = " ".join(str(w.get(k) or "") for k in ("id", "title", "aria", "name"))
+        if tag == "iframe":
+            named += " " + str(w.get("src") or "")
+        blob = f"{tag if '-' in tag else ''} {named} {cls}"
+        match = _CHAT_NAME.search(blob)
+        if match:
+            label = (str(w.get("aria") or w.get("title") or "").strip()
+                     or str(w.get("id") or "").strip() or tag)
+            return f"{tag}: {label}"[:120]
+    return None
+
+
+def _scripts_delayed(ctx: AuditContext) -> bool:
+    """Whether a speed plugin on the site holds scripts back for a visitor."""
+    render = _usable_render(ctx)
+    if render is None:
+        return False
+    found = stack.detect(getattr(render, "html", ""), getattr(render, "title", ""))
+    return any(stack.BY_KEY[key].delays_scripts for key in found)
+
+
 @check("B1")
 def b1_self_serve_booking(ctx: AuditContext) -> CheckResult:
     """Can a homeowner pick a time without waiting for a human?"""
@@ -104,7 +204,7 @@ def b1_self_serve_booking(ctx: AuditContext) -> CheckResult:
     if blocked:
         return blocked
 
-    widget = _first_in(ctx.site.html, BOOKING_WIDGETS)
+    widget, _ = _fingerprint(ctx, BOOKING_WIDGETS)
     path = next((p for p in ctx.site.all_paths
                  if any(b in p.lower() for b in BOOKING_PATHS)), None)
     phrase = _first_in(ctx.site.text, BOOKING_PHRASES)
@@ -211,8 +311,10 @@ def b3_text_back(ctx: AuditContext) -> CheckResult:
     if blocked:
         return blocked
 
-    vendor = _first_in(ctx.site.html, TEXTBACK_FINGERPRINTS)
-    sms = "sms:" in ctx.site.html
+    vendor, _ = _fingerprint(ctx, TEXTBACK_FINGERPRINTS)
+    render = _usable_render(ctx)
+    sms = "sms:" in ctx.site.html or (
+        render is not None and "sms:" in (getattr(render, "html", "") or "").lower())
     phrase = _first_in(ctx.site.text, TEXT_PHRASES)
 
     ok = bool(vendor or sms or phrase)
@@ -232,10 +334,16 @@ def b4_live_chat(ctx: AuditContext) -> CheckResult:
     blocked = _unreachable(ctx, "B4")
     if blocked:
         return blocked
-    widget = _first_in(ctx.site.html, CHAT_WIDGETS)
+    widget, seen_in = _fingerprint(ctx, CHAT_WIDGETS, CHAT_HOSTS)
     if widget:
-        return result("B4", True, f"A chat window is available ({widget}).", widget=widget)
-    return result("B4", False, "There is no way to start a conversation from the page.")
+        return result("B4", True, "A homeowner can start a chat from the page.",
+                      widget=widget, seen_in=seen_in)
+    element = _chat_element(ctx)
+    if element:
+        return result("B4", True, "A homeowner can start a chat from the page.",
+                      element=element, seen_in="element")
+    return result("B4", False, "There is no way to start a conversation from the page.",
+                  scripts_delayed=_scripts_delayed(ctx) or None)
 
 
 @check("B5")

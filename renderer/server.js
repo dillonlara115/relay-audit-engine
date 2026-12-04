@@ -305,7 +305,13 @@ function collectMetrics() {
   var renderedHtml = "";
   try {
     renderedText = (document.body && document.body.innerText || "").slice(0, 200000);
-    renderedHtml = (document.documentElement.outerHTML || "").slice(0, 300000);
+    // Chat and booking scripts are usually appended at the end of the body,
+    // and 39 of 89 real roofer homepages ran past this cap. Keep the head and
+    // the tail rather than cutting the end off.
+    var fullHtml = document.documentElement.outerHTML || "";
+    renderedHtml = fullHtml.length > 300000
+      ? fullHtml.slice(0, 200000) + "\n<!-- relay: middle omitted -->\n" + fullHtml.slice(-100000)
+      : fullHtml;
   } catch (e) { /* a hostile page is not worth failing the whole render for */ }
 
   return {
@@ -331,12 +337,66 @@ function collectMetrics() {
   };
 }
 
+/**
+ * Elements that can open a conversation, run inside the page. Facts only:
+ * every iframe, every custom element (chat vendors ship web components), and
+ * anything whose name or label talks about chat or messaging. Python decides
+ * which of them is a chat window. Read from the live DOM, so it does not
+ * depend on the markup cap above.
+ */
+function collectWidgets() {
+  const NAMED = /chat|messag|conversation|assistant|webchat|livechat|ask[-_ ]/i;
+  const out = [];
+  const seen = new Set();
+  const attr = (el, name) => (el.getAttribute(name) || "").slice(0, 160);
+  const describe = (el) => {
+    const r = el.getBoundingClientRect();
+    const s = window.getComputedStyle(el);
+    let fixed = false;
+    for (let n = el; n && n !== document.body; n = n.parentElement) {
+      const p = window.getComputedStyle(n).position;
+      if (p === "fixed" || p === "sticky") { fixed = true; break; }
+    }
+    return {
+      tag: el.tagName.toLowerCase(),
+      id: attr(el, "id"),
+      cls: (typeof el.className === "string" ? el.className : "").slice(0, 160),
+      title: attr(el, "title"),
+      aria: attr(el, "aria-label"),
+      name: attr(el, "name"),
+      src: (el.src || attr(el, "src") || "").slice(0, 200),
+      href: attr(el, "href"),
+      fixed,
+      visible: r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none",
+    };
+  };
+  const consider = (el) => {
+    if (out.length >= 80 || seen.has(el)) return;
+    seen.add(el);
+    out.push(describe(el));
+  };
+  try {
+    document.querySelectorAll("iframe").forEach(consider);
+    document.querySelectorAll("body *").forEach((el) => {
+      if (out.length >= 80) return;
+      const tag = el.tagName.toLowerCase();
+      if (["script", "style", "svg", "path", "symbol", "use", "img", "source", "option"].includes(tag)) return;
+      if (tag.includes("-")) return consider(el);
+      const label = [el.id, typeof el.className === "string" ? el.className : "",
+                     el.getAttribute("aria-label"), el.getAttribute("title")].join(" ");
+      if (NAMED.test(label)) consider(el);
+    });
+  } catch (e) { /* a hostile page is not worth failing the render for */ }
+  return out;
+}
+
 async function render(payload) {
   const {
     url,
     viewport = DEFAULT_VIEWPORT,
     screenshot = "viewport",
     settle_ms = 1200,
+    nudge_ms = 2500,
     format = "png",
     max_height = 6000,
     form_health = false,
@@ -357,6 +417,13 @@ async function render(payload) {
   const page = await context.newPage();
   const started = Date.now();
   const consoleErrors = [];
+  // Which outside services the page loaded. A chat window drawn in its own
+  // frame or a closed shadow root shows up here when it shows nowhere else.
+  const requestHosts = new Set();
+  page.on("request", (req) => {
+    if (requestHosts.size >= 400) return;
+    try { requestHosts.add(new URL(req.url()).hostname); } catch { /* data: and blob: */ }
+  });
   page.on("pageerror", (err) => {
     if (consoleErrors.length < 5) consoleErrors.push(String(err).slice(0, 200));
   });
@@ -414,6 +481,40 @@ async function render(payload) {
       };
     }
 
+    // Everything above is measured as a visitor first sees the page, so the
+    // screenshot is not covered by a pop-up that scrolling sets off. Only the
+    // widget read below happens after the nudge.
+    // Speed plugins (WP Rocket, LiteSpeed, NitroPack, Perfmatters) hold chat
+    // and booking scripts until a visitor moves, scrolls or touches. Do what a
+    // visitor does in their first second, then wait for those scripts. This
+    // moves the pointer and scrolls; it never clicks, types or submits.
+    if (nudge_ms > 0) {
+      try {
+        await page.mouse.move(120, 300);
+        await page.mouse.move(200, 420);
+        await page.evaluate(() => {
+          window.scrollBy(0, 600);
+          for (const type of ["mousemove", "touchstart", "scroll", "wheel", "keydown"]) {
+            (type === "scroll" ? window : document).dispatchEvent(new Event(type, { bubbles: true }));
+          }
+        });
+        await page.waitForTimeout(600);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.waitForTimeout(nudge_ms);
+      } catch {
+        // A page that navigates away on scroll is measured as it stands.
+      }
+    }
+
+    const widgets = await page.evaluate(collectWidgets).catch(() => []);
+    // The markup again, now holding whatever the nudge released. Only the
+    // script fingerprints read it; visible text stays as first seen.
+    const lateHtml = await page.evaluate(() => {
+      const full = document.documentElement.outerHTML || "";
+      return full.length > 300000 ? full.slice(0, 200000) + "\n<!-- relay: middle omitted -->\n" + full.slice(-100000) : full;
+    }).catch(() => null);
+    if (lateHtml) metrics.html = lateHtml;
+
     return {
       ok: true,
       url,
@@ -423,6 +524,8 @@ async function render(payload) {
       console_errors: consoleErrors,
       screenshot: shot,
       form_health: formHealth,
+      request_hosts: [...requestHosts].sort(),
+      widgets,
       ...metrics,
     };
   } finally {

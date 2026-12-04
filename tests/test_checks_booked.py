@@ -212,6 +212,79 @@ def test_b4_no_chat_fails():
     assert run("B4", context()).status == FAIL
 
 
+def with_render(ctx: AuditContext, **render) -> AuditContext:
+    ctx.render = RenderResult(ok=True, url=HOST, status=200, title="Peak", **render)
+    return ctx
+
+
+def test_b4_finds_a_chat_window_a_tag_manager_added_after_load():
+    """The crawl reads the source; most chat windows arrive by script later."""
+    ctx = with_render(context(), html='<html><body><chat-widget class="leadconnector-chat-widget-js">'
+                                      '</chat-widget></body></html>')
+    res = run("B4", ctx)
+    assert res.status == PASS and res.observed["seen_in"] == "rendered"
+
+
+def test_b4_finds_a_chat_window_drawn_in_its_own_frame_from_the_hosts_loaded():
+    ctx = with_render(context(), html="<html><body></body></html>",
+                      request_hosts=("www.google.com", "widget.xapp.ai"))
+    res = run("B4", ctx)
+    assert res.status == PASS and res.observed["seen_in"] == "loaded"
+
+
+def test_b4_finds_a_home_built_chat_button_by_its_label():
+    ctx = with_render(context(), widgets=(
+        {"tag": "button", "id": "chatFab", "cls": "chat-fab", "aria": "Chat with us"},))
+    res = run("B4", ctx)
+    assert res.status == PASS and res.observed["seen_in"] == "element"
+
+
+@pytest.mark.parametrize("widget", [
+    # Elementor labels a plain phone button its "chat button".
+    {"tag": "div", "cls": "e-contact-buttons__chat-button-container"},
+    {"tag": "a", "cls": "floating-chat", "href": "tel:+17195550142"},
+    {"tag": "a", "cls": "text-chat", "href": "sms:+17195550142"},
+    # A city name is not a chat window.
+    {"tag": "a", "id": "chattanooga-tn", "href": "/chattanooga-tn/"},
+])
+def test_b4_does_not_count_phone_buttons_or_city_names_as_chat(widget):
+    assert run("B4", with_render(context(), widgets=(widget,))).status == FAIL
+
+
+def test_b4_hubspot_tracking_alone_is_not_a_chat_window():
+    """Most HubSpot sites run only its tracking script. Its chat loads from
+    its own host, and only that counts."""
+    tracking = doc('<script src="https://js.hs-scripts.com/123.js"></script>')
+    assert run("B4", context(homepage_html=tracking)).status == FAIL
+    ctx = with_render(context(homepage_html=tracking), request_hosts=("js.usemessages.com",))
+    assert run("B4", ctx).status == PASS
+
+
+def test_b4_ignores_a_robot_check_page():
+    """A render that hit a bot wall shows us nothing about his site."""
+    ctx = context()
+    ctx.render = RenderResult(ok=True, url=HOST, status=403, title="Just a moment...",
+                              html="<chat-widget></chat-widget>")
+    assert run("B4", ctx).status == FAIL
+
+
+def test_b4_notes_a_speed_plugin_that_can_hold_chat_back():
+    ctx = with_render(context(), html='<html><body><script data-rocket-src="x.js"></script></body></html>')
+    res = run("B4", ctx)
+    assert res.status == FAIL and res.observed["scripts_delayed"] is True
+
+
+def test_b4_note_names_no_product():
+    """Copy rule: nothing a contractor reads names a tool."""
+    res = run("B4", context(homepage_html=doc('<script src="https://embed.tawk.to/x/1"></script>')))
+    assert "tawk" not in res.note.lower()
+
+
+def test_b1_finds_a_scheduler_loaded_after_the_page():
+    ctx = with_render(context(), request_hosts=("assets.calendly.com", "calendly.com"))
+    assert run("B1", ctx).status == PASS
+
+
 # ── B5 response promise ───────────────────────────────────────────────────────
 
 
@@ -307,3 +380,13 @@ def test_b2_will_not_judge_a_popup_form():
     res = run("B2", context(form_health={**HEALTHY, "visible": False, "filled_valid": False}))
     assert res.status == SKIPPED
     assert "popup" in res.note
+
+
+def test_b4_a_connection_hint_or_a_pasted_snippet_is_not_a_chat_window():
+    """Both seen on real roofer sites: the host is named, nothing loads."""
+    hint = doc('<link rel="dns-prefetch" href="//widget.xapp.ai">')
+    assert run("B4", context(homepage_html=hint)).status == FAIL
+    pasted = doc('<a href="https://&lt;script src=&quot;https://widgets.leadconnectorhq.com/loader.js">Go</a>')
+    assert run("B4", context(homepage_html=pasted)).status == FAIL
+    loaded = with_render(context(homepage_html=pasted), request_hosts=("widgets.leadconnectorhq.com",))
+    assert run("B4", loaded).status == PASS

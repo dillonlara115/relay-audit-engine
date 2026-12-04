@@ -77,6 +77,8 @@ class RenderResult:
     ctas: Sequence[Mapping[str, Any]] = ()
     console_errors: Sequence[str] = ()
     form_health: Mapping[str, Any] | None = None
+    request_hosts: Sequence[str] = ()   # every host the page loaded from
+    widgets: Sequence[Mapping[str, Any]] = ()  # iframes, web components, chat-named elements
     screenshot_b64: str | None = None
     screenshot_bytes: int | None = None
     screenshot_format: str = "png"
@@ -188,6 +190,8 @@ def _from_payload(payload: Mapping[str, Any], url: str) -> RenderResult:
         ctas=payload.get("ctas") or (),
         console_errors=payload.get("console_errors") or (),
         form_health=payload.get("form_health"),
+        request_hosts=tuple(payload.get("request_hosts") or ()),
+        widgets=tuple(payload.get("widgets") or ()),
         screenshot_b64=shot.get("bytes"),
         screenshot_bytes=shot.get("size_bytes"),
         screenshot_format=shot.get("format") or "png",
