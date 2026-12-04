@@ -4,7 +4,7 @@
 #
 # The tag and the playwright-core version in package.json must move together.
 # A mismatched pair launches a browser the driver cannot speak to.
-FROM mcr.microsoft.com/playwright:v1.62.1-noble
+FROM mcr.microsoft.com/playwright:v1.65.2-noble
 
 ENV NODE_ENV=production \
     PORT=8080 \
