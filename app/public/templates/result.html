@@ -14,7 +14,7 @@
 
 <ol class="journey" aria-label="At a glance">
   {% for j in content.journey %}
-  <li class="{{ j.state }}">
+  <li class="s-{{ j.state }}">
     <span class="step">{{ loop.index }}</span>
     <strong>{{ j.title }}</strong>
     <span>{% if j.state == "none" %}Not checked{% else %}{% if j.fixes %}{{ j.fixes }} to fix{% endif %}{% if j.fixes and j.wins %}, {% endif %}{% if j.wins %}{{ j.wins }} working{% endif %}{% endif %}</span>
@@ -61,10 +61,11 @@
 <div class="serp">
   <div class="q"><svg class="ic" aria-hidden="true"><use href="#i-search"></use></svg> {{ se.map.query }}</div>
   <div class="label">Map results</div>
-  {% for mine in se.map.slots %}
-  <div class="slot{{ ' you' if mine else '' }}"><span class="n">{{ loop.index }}</span>{% if mine %}{{ prospect.business_name }}{% else %}Another roofer{% endif %}</div>
+  {% for slot in se.map.slots %}
+  <div class="slot{{ ' you' if slot.you else '' }}"><span class="n">{{ slot.n }}</span>{{ prospect.business_name if slot.you else slot.name }}{% if slot.you %} <em>(you)</em>{% endif %}</div>
   {% endfor %}
-  {% if not se.map.in_top %}<p class="below">{% if se.map.rank %}You come up at number {{ se.map.rank }} on the map, below the three most people look at.{% else %}You did not come up in the map results for this search.{% endif %}</p>{% endif %}
+  {% if se.map.in_top and not se.map.slots %}<p class="where good">You come up at <strong>number {{ se.map.rank }}</strong> on the map, in the three most people look at.</p>
+  {% elif not se.map.in_top %}<p class="below">{% if se.map.rank %}You come up at <strong>number {{ se.map.rank }}</strong> on the map, below the three most people look at.{% else %}You did not come up in the map results for this search{% if se.map.slots %}. These three did{% endif %}.{% endif %}</p>{% endif %}
 </div>
 {% endif %}
 {% if se.web %}

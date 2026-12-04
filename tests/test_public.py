@@ -291,15 +291,40 @@ def test_the_load_time_bar_only_draws_a_measured_number():
     assert selfserve.speed([]) is None
 
 
-def test_where_you_show_up_uses_only_the_ranks_the_searches_found():
-    checks = [{"code": "F8", "status": "pass", "observed": {"map_pack_rank": 2}},
+def test_where_you_show_up_names_the_roofers_on_the_map_page():
+    checks = [{"code": "F8", "status": "pass", "observed": {
+                  "map_pack_rank": 1, "map_query": "roofer Pueblo", "map_query_rank": 2,
+                  "map_pack_top": ["Summit Roofing", "Great Dane Roofing", "Peak Exteriors"]}},
               {"code": "F9", "status": "fail", "observed": {"organic_rank": 14}}]
     se = selfserve.search(checks, "Pueblo")
-    assert se["map"] == {"query": "roofer Pueblo", "rank": 2, "slots": [False, True, False], "in_top": True}
+    assert se["map"]["slots"] == [{"n": 1, "name": "Summit Roofing", "you": False},
+                                  {"n": 2, "name": "Great Dane Roofing", "you": True},
+                                  {"n": 3, "name": "Peak Exteriors", "you": False}]
+    assert se["map"]["rank"] == 2, "the rank on the page drawn, not the best of both searches"
     assert se["web"] == {"query": "roof replacement Pueblo", "rank": 14, "page": 2}
-    missing = selfserve.search([{"code": "F8", "status": "fail", "observed": {"map_pack_rank": None}}], "Pueblo")
-    assert missing["map"]["slots"] == [False, False, False] and "web" not in missing
+
+
+def test_an_older_audit_with_no_names_draws_no_placeholder_rows():
+    se = selfserve.search([{"code": "F8", "status": "fail", "observed": {"map_pack_rank": None}}], "Pueblo")
+    assert se["map"]["slots"] == [] and se["map"]["rank"] is None and "web" not in se
     assert selfserve.search([{"code": "F8", "status": "skipped"}], "Pueblo") is None
+
+
+def test_the_map_card_never_says_another_roofer(client, world, monkeypatch):
+    import app.public.routes as routes
+
+    _picking(world, status="done", place_id="p1", audit_id="a1")
+    world["prospects"]["p1"] = {"business_name": "Great Dane Roofing", "city": "Pueblo",
+                                "website_url": "https://greatdane.example/"}
+    f8 = {"code": "F8", "status": "fail", "note": "They do not come up.",
+          "observed": {"map_pack_rank": None, "map_query": "roofer Pueblo", "map_query_rank": None,
+                       "map_pack_top": ["Summit Roofing", "Peak Exteriors", "Ridge Line Roofing"]}}
+    monkeypatch.setattr(routes.store, "audit_checks", lambda aid: [c for c in CHECKS if c["code"] != "F8"] + [f8])
+    monkeypatch.setattr(routes.store, "all_check_defs", lambda: [{"code": k, **v} for k, v in DEFS.items()])
+    monkeypatch.setattr(routes, "_screenshot", lambda aid: "")
+    page = client.get(f"/check/{RID}").text
+    assert "Another roofer" not in page
+    assert "Summit Roofing" in page and "Ridge Line Roofing" in page and "These three did" in page
 
 
 def test_a_running_check_refreshes_itself(client, world):

@@ -276,3 +276,19 @@ def test_a_reaudit_without_a_market_state_searches_with_the_prospects_own(monkey
     finally:
         get_config.cache_clear()
     assert seen["state"] == "CO"
+
+
+
+def test_the_map_names_are_kept_top_first():
+    from app.tools.serp import flatten
+
+    payload = {"tasks": [{"status_code": 20000, "result": [{"items": [
+        {"type": "local_pack", "title": "Summit  Roofing", "domain": "summit.example"},
+        {"type": "organic", "title": "Some article", "domain": "news.example"},
+        {"type": "local_pack", "title": "Great Dane Roofing", "domain": "triton.com"},
+        {"type": "local_pack", "title": "Peak Exteriors", "domain": "peak.example"},
+        {"type": "local_pack", "title": "Fourth Co", "domain": "four.example"}]}]}]}
+    look = flatten(payload, query="roofer Pueblo", location_name="x", domain="triton.com")
+    assert look.map_pack_names == ("Summit Roofing", "Great Dane Roofing", "Peak Exteriors")
+    assert look.map_pack_rank == 2
+    assert list(look.to_dict()["map_pack_names"]) == list(look.map_pack_names), "survives the cache"

@@ -247,9 +247,13 @@ def search(checks: Sequence[Mapping[str, Any]], city: str) -> dict[str, Any] | N
         return None
     out: dict[str, Any] = {}
     if m is not None:
-        rank = m.get("map_pack_rank")
-        out["map"] = {"query": MAP_PACK_QUERY.format(city=city), "rank": rank,
-                      "slots": [i == rank for i in (1, 2, 3)], "in_top": isinstance(rank, int) and rank <= 3}
+        names = [str(n) for n in m.get("map_pack_top") or [] if str(n).strip()][:3]
+        # The rank on the page whose names we hold; older audits only have
+        # the best rank over both searches, and no names to draw.
+        rank = m.get("map_query_rank") if "map_query_rank" in m else m.get("map_pack_rank")
+        out["map"] = {"query": str(m.get("map_query") or MAP_PACK_QUERY.format(city=city)), "rank": rank,
+                      "in_top": isinstance(rank, int) and rank <= 3,
+                      "slots": [{"n": i, "name": name, "you": i == rank} for i, name in enumerate(names, 1)]}
     if o is not None:
         rank = o.get("organic_rank")
         out["web"] = {"query": ORGANIC_QUERY.format(city=city), "rank": rank,

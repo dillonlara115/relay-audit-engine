@@ -36,8 +36,6 @@
   .pick li { background: #fff; border-radius: 8px; padding: 14px 16px; margin: 0 0 10px; display: flex; gap: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
   .pick .who { flex: 1 1 260px; }
   .pick strong { font-family: 'PT Sans', sans-serif; font-size: 1.1rem; }
-  .fix { background: #fff; border-left: 6px solid var(--orange); border-radius: 6px; padding: 14px 16px; margin: 0 0 10px; }
-  .win { background: #fff; border-left: 6px solid #1f7a43; border-radius: 6px; padding: 12px 16px; margin: 0 0 8px; font-size: .97rem; }
   .limit { font-size: .92rem; color: var(--ink2); margin-top: 6px; }
   .ask { background: var(--asphalt); color: var(--chalk); border-radius: 8px; padding: 22px 20px; margin-top: 34px; }
   .ask a { color: var(--orange); font-weight: 700; }
@@ -47,16 +45,17 @@
   a { color: var(--orange); }
   .keep { overflow-wrap: anywhere; }
   .ic { width: 22px; height: 22px; flex: 0 0 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  .journey { list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 18px 0 22px; counter-reset: step; }
-  .journey li { position: relative; background: #fff; border-radius: 8px; padding: 12px 12px 12px; border-top: 6px solid var(--line); }
-  .journey li.fix { border-top-color: var(--orange); }
-  .journey li.ok { border-top-color: #1f7a43; }
+  .journey { list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; margin: 18px 0 22px; }
+  .journey li { position: relative; background: #fff; border-radius: 8px; padding: 12px 14px; border-top: 6px solid var(--line); }
+  .journey li.s-fix { border-top-color: var(--orange); }
+  .journey li.s-ok { border-top-color: #1f7a43; }
   .journey .step { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--asphalt); color: var(--chalk); font-family: 'PT Sans', sans-serif; font-weight: 700; font-size: .85rem; margin-bottom: 6px; }
-  .journey li.fix .step { background: var(--orange); color: #fff; }
-  .journey li.ok .step { background: #1f7a43; color: #fff; }
+  .journey li.s-fix .step { background: var(--orange); color: #fff; }
+  .journey li.s-ok .step { background: #1f7a43; color: #fff; }
   .journey strong { display: block; font-family: 'PT Sans', sans-serif; font-size: 1.05rem; line-height: 1.2; }
   .journey span:last-child { display: block; font-size: .88rem; color: var(--ink2); margin-top: 2px; }
-  .journey li:not(:last-child)::after { content: ""; position: absolute; right: -7px; top: 50%; width: 10px; height: 10px; border-top: 2px solid var(--ink2); border-right: 2px solid var(--ink2); transform: translateY(-50%) rotate(45deg); background: transparent; opacity: .5; }
+  /* The arrow sits in the middle of the gap: half the gap, less half its own box. */
+  .journey li:not(:last-child)::after { content: ""; position: absolute; right: -19px; top: 50%; width: 9px; height: 9px; border-top: 2px solid var(--ink2); border-right: 2px solid var(--ink2); transform: translateY(-50%) rotate(45deg); opacity: .6; }
   .item { display: flex; gap: 14px; align-items: flex-start; background: #fff; border-radius: 8px; padding: 14px 16px; margin: 0 0 10px; border-left: 6px solid var(--orange); }
   .item.win { border-left-color: #1f7a43; }
   .item .ic { margin-top: 2px; color: var(--orange); }
@@ -79,6 +78,8 @@
   .serp .slot .n { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #d9d1c4; color: var(--asphalt); font-weight: 700; font-size: .85rem; }
   .serp .slot.you { background: #fde7dc; color: var(--asphalt); font-weight: 700; outline: 2px solid var(--orange); }
   .serp .slot.you .n { background: var(--orange); color: #fff; }
+  .serp .slot em { font-style: normal; font-weight: 400; color: var(--ink2); }
+  .serp .slot { color: var(--asphalt); }
   .serp .below, .serp .where { margin: 8px 0 0; }
   .serp .where.good strong { color: #1f7a43; }
   details.all { margin-top: 28px; }
@@ -87,7 +88,10 @@
   details.all > summary::after { content: "+"; float: right; color: var(--orange); font-size: 1.3rem; line-height: 1; }
   details.all > summary::after { transition: transform .15s; }
   details.all[open] > summary::after { transform: rotate(45deg); }
-  @media (max-width: 520px) { .journey { gap: 6px; } .journey li { padding: 10px 8px; } .journey strong { font-size: .95rem; } }
+  @media (max-width: 520px) {
+    .journey { gap: 16px; } .journey li { padding: 10px 8px; } .journey strong { font-size: .95rem; }
+    .journey li:not(:last-child)::after { right: -12px; width: 7px; height: 7px; }
+  }
   .phone-shot { display: flex; gap: 20px; align-items: center; margin: 22px 0 8px; }
   .phone { flex: 0 0 auto; width: 220px; padding: 10px 8px 14px; background: var(--asphalt); border-radius: 30px; box-shadow: 0 10px 24px rgba(22,18,14,.22); }
   .phone img { display: block; width: 100%; aspect-ratio: 9 / 18; object-fit: cover; object-position: top; border-radius: 20px; background: #fff; }

@@ -40,21 +40,26 @@ def f8_map_pack(ctx: AuditContext) -> CheckResult:
     serp = ctx.serp
     rank = serp.map_pack_rank
     city = _city(ctx)
+    # The "roofer [city]" page as a homeowner sees it: its top names, and
+    # where this contractor sat on that page. For the public check's picture.
+    first = next((look for look in getattr(serp, "looks", ()) if getattr(look, "ok", False)), None)
+    seen = {"map_query": getattr(first, "query", ""), "map_query_rank": getattr(first, "map_pack_rank", None),
+            "map_pack_top": list(getattr(first, "map_pack_names", ()) or ())} if first else {}
     if serp.in_map_pack:
         return result("F8", True,
                       f"They come up at number {rank} in the map results when "
                       f"someone searches for a roofer in {city}.",
-                      map_pack_rank=rank)
+                      map_pack_rank=rank, **seen)
     if rank is not None:
         return result("F8", False,
                       f"They come up at number {rank} in the map results for a "
                       f"roofer in {city}, below the top {MAP_PACK_TOP} a homeowner "
                       f"sees without tapping through.",
-                      map_pack_rank=rank)
+                      map_pack_rank=rank, **seen)
     return result("F8", False,
                   f"They do not come up in the map results when someone searches "
                   f"for a roofer in {city}.",
-                  map_pack_rank=None)
+                  map_pack_rank=None, **seen)
 
 
 @check("F9")

@@ -111,6 +111,8 @@ class SerpLook:
     organic_size: int = 0
     paid: bool = False
     error: str | None = None
+    # The businesses in the map results, top first, as Google names them.
+    map_pack_names: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {k: v for k, v in asdict(self).items() if v is not None}
@@ -156,6 +158,17 @@ def _rank_of(items: Sequence[Mapping[str, Any]], types: set[str],
     return rank, seen
 
 
+def _names_in(items: Sequence[Mapping[str, Any]], types: set[str], limit: int = MAP_PACK_TOP) -> tuple[str, ...]:
+    """The first few businesses in one block, by the name Google shows."""
+    names: list[str] = []
+    for item in items:
+        if str(item.get("type") or "") in types:
+            names.append(" ".join(str(item.get("title") or "").split())[:80])
+            if len(names) == limit:
+                break
+    return tuple(names)
+
+
 def _has_paid(items: Sequence[Mapping[str, Any]], domain: str) -> bool:
     for item in items:
         if str(item.get("type") or "") not in PAID_TYPES:
@@ -191,7 +204,7 @@ def flatten(payload: Mapping[str, Any], *, query: str, location_name: str,
         ok=True, query=query, location_name=location_name,
         map_pack_rank=map_rank, map_pack_size=map_size,
         organic_rank=org_rank, organic_size=org_size,
-        paid=_has_paid(items, domain),
+        paid=_has_paid(items, domain), map_pack_names=_names_in(items, LOCAL_PACK_TYPES),
     )
 
 
@@ -206,10 +219,12 @@ async def look_up(query: str, *, location_name: str, domain: str,
 
     # The cache key carries the domain because the stored record is already
     # reduced to this prospect's ranks, not the raw page.
-    cache_request = {"query": query, "location": location_name, "domain": domain}
+    cache_request = {"query": query, "location": location_name, "domain": domain, "v": 2}
     if not fresh:
         cached = await asyncio.to_thread(store.cache_get, "serp", cache_request)
         if cached:
+            cached = dict(cached)
+            cached["map_pack_names"] = tuple(cached.get("map_pack_names") or ())
             return SerpLook(**cached)
 
     body = [{
